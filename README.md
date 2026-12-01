@@ -1,0 +1,134 @@
+# Diagnóstico de Ganadería Sostenible — CFI
+
+Aplicación web para diagnosticar establecimientos de ganadería bovina de carne
+desde el enfoque de la ganadería sostenible, con un módulo opcional de
+ganadería regenerativa. Alcance nacional, empezando por Córdoba y Salta.
+
+Es la hermana de la app de Diagnóstico Técnico de Riego del CFI: mismo
+circuito de firmas, mismos roles, misma forma de trabajar.
+
+---
+
+## La idea central: el formulario se define UNA sola vez
+
+En la app de riego, agregar un campo obligaba a tocarlo a mano en cinco
+lugares (pantalla, formulario sin conexión, PDF, impresión y validación). Fue
+la principal fuente de errores.
+
+Acá el formulario vive en **`form/definicion.js`** y de ahí se genera todo:
+
+```
+form/definicion.js  ──┬──>  la pantalla de la app      (public/app.js)
+   (solapas, campos,  ├──>  el formulario sin conexión (server/offline.js)
+    tipos, opciones,  ├──>  el PDF                      (server/pdfDiagnostico.js)
+    condiciones,      ├──>  las rutas de adjuntos       (server/routes/documentos.js)
+    obligatorios)     ├──>  la validación para firmar   (form/motor.js)
+                      └──>  el grado de avance por solapa
+```
+
+**Agregar o cambiar un campo es tocar un solo archivo.**
+
+| Archivo | Qué contiene |
+|---|---|
+| `form/definicion.js` | Las solapas y los campos. Lo que se toca para cambiar el formulario. |
+| `form/parametros.js` | Tablas y umbrales técnicos (EV, carga por ecorregión, calidad de agua, nomenclador, MBGI). Todo lo que define el área técnica. |
+| `form/motor.js` | Lee la definición: datos vacíos, visibilidad, validación, avance. |
+| `form/render.js` | Dibuja los campos. Lo comparten la app y el formulario sin conexión. |
+
+El navegador recibe esos cuatro archivos en `/form-bundle.js`, así que la
+pantalla y el servidor validan con el **mismo código**.
+
+---
+
+## Cómo levantarlo
+
+### Para probar en tu máquina (base descartable, sin instalar PostgreSQL)
+
+```bash
+npm install
+```
+
+```bash
+npm run test:local
+```
+
+Levanta un PostgreSQL temporal, aplica el esquema, crea usuarios de prueba y
+arranca la app en `http://localhost:3000`. Al cortar con Ctrl+C se borra todo.
+
+### Para un entorno real
+
+```bash
+cp .env.example .env
+```
+
+Completá `DATABASE_URL`, `JWT_SECRET` (una cadena larga y propia) y, si vas a
+usar correo y adjuntos, los datos de SMTP y `CLOUDINARY_URL`. Después:
+
+```bash
+npm run migrate
+```
+
+```bash
+npm run seed
+```
+
+`seed` genera una contraseña al azar por usuario y la muestra **una sola vez**
+por consola. Cada usuario tiene que cambiarla en el primer ingreso.
+
+```bash
+npm start
+```
+
+---
+
+## Circuito de firmas
+
+```
+Borrador → Firma del técnico → Firma de provincia → Validación de CFI
+```
+
+- Para firmar hay que volver a escribir la contraseña (reautenticación).
+- Cada firma guarda usuario, fecha y hora del servidor, ubicación declarada,
+  imagen de la firma y una **huella SHA-256** del contenido firmado.
+- Provincia y CFI pueden devolver con motivo obligatorio.
+- Un diagnóstico firmado queda bloqueado para edición.
+- Las **visitas de seguimiento** van en una tabla aparte
+  (`seguimiento_visitas`), nunca dentro de `diagnosticos.data`, para no
+  alterar el contenido firmado.
+
+## Seguridad
+
+Pendientes que quedaron abiertos en la app de riego y están resueltos acá:
+
+| Pendiente | Cómo quedó |
+|---|---|
+| Contraseñas iniciales fijas (`1234`) | Contraseña al azar por usuario y cambio obligatorio en el primer ingreso |
+| Huella de firma con función propia | SHA-256 (`crypto`) |
+| Sin límite de intentos de login | 10 intentos cada 15 minutos; 30 firmas cada 10 |
+| Sin cabeceras de seguridad | `helmet` con política de contenido propia |
+| CORS abierto | Solo el propio dominio y lo que se declare en `ORIGENES_PERMITIDOS` |
+| `xlsx` con vulnerabilidades conocidas | `exceljs` (y `nodemailer` actualizado) — `npm audit`: 0 vulnerabilidades |
+
+**Pendiente:** la pantalla usa `onclick`/`oninput` dentro del HTML, así que la
+política de contenido tiene que permitir `script-src-attr 'unsafe-inline'`. La
+defensa real contra XSS es `escH()`, que escapa todo lo que entra al HTML. Para
+cerrarlo del todo hay que pasar a manejadores delegados.
+
+## Formulario sin conexión
+
+`GET /offline/diagnostico-offline.html` devuelve un **archivo único** que el
+técnico se baja al celular y usa en el campo sin señal. Se arma en el momento
+desde la misma definición, así que **nunca queda desincronizado** con la app.
+Guarda en el navegador, exporta un `.json` y permite retomar con "Abrir
+archivo"; después se importa en la app.
+
+## Lo que todavía falta
+
+- Solapas 5 a 13 (suelo y vegetación, monte nativo, bienestar, ambiente,
+  personas, propuesta, impacto, seguimiento).
+- Planilla Excel de carga.
+- Panel del CFI y rutas de administración.
+- Importación del `.json` cargado sin conexión.
+
+Los valores marcados `[A CONFIRMAR]` en `form/parametros.js` son provisorios y
+los tiene que validar el área técnica.

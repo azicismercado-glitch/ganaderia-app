@@ -1,0 +1,296 @@
+// Formulario para cargar sin conexión: un solo archivo HTML que el técnico se
+// baja al celular y usa en el campo sin señal.
+//
+// Se arma EN EL MOMENTO a partir de la misma definición que usa la app
+// (/form), así nunca queda desincronizado. Lo único propio de esta versión
+// son los manejadores: en vez de mandar al servidor, guardan en el navegador
+// y exportan un .json que después se importa en la app.
+const fs = require('fs');
+const path = require('path');
+const { bundle } = require('./formBundle');
+
+const CSS = () => fs.readFileSync(path.join(__dirname, '..', 'public', 'styles.css'), 'utf8');
+
+const APP = String.raw`
+const { DEF, MOTOR, RENDER } = window.FORM;
+const { SOLAPAS } = DEF;
+const { escH, esc, renderCampo, agruparEnFilas, areaHa, rutaDe } = RENDER;
+RENDER.setEditable(true);
+
+const CLAVE = 'ganaderia-offline-v1';
+let state = { data: MOTOR.emptyData(), fotos: [], solapa: 'estab', sinExportar: false };
+const dat = () => state.data;
+const puedeEditar = () => true;
+
+function cargar() {
+  try {
+    const g = JSON.parse(localStorage.getItem(CLAVE) || 'null');
+    if (g && g.data) { state.data = MOTOR.normalizar(g.data); state.fotos = g.fotos || []; state.sinExportar = !!g.sinExportar; }
+  } catch (e) { /* si el guardado anterior quedó roto, se arranca de cero */ }
+}
+let timer = null;
+function guardar() {
+  state.sinExportar = true;
+  clearTimeout(timer);
+  timer = setTimeout(() => {
+    try { localStorage.setItem(CLAVE, JSON.stringify({ data: state.data, fotos: state.fotos, sinExportar: true })); }
+    catch (e) { aviso('No se pudo guardar en el teléfono: ' + e.message, true); }
+    pintarEstado();
+  }, 400);
+}
+
+// --- los mismos nombres de manejadores que usa la app ---
+function setCampo(k, v) { state.data[k] = v; guardar(); }
+function setCampoYRedibujar(k, v) { state.data[k] = v; guardar(); render(); }
+function setChip(k, v) { state.data[k] = state.data[k] === v ? '' : v; guardar(); render(); }
+function alternar(k, v) {
+  if (!Array.isArray(state.data[k])) state.data[k] = [];
+  const a = state.data[k], i = a.indexOf(v);
+  if (i >= 0) a.splice(i, 1); else a.push(v);
+  guardar(); render();
+}
+function setTablaFija(k, fila, col, valor, unaCol) {
+  if (!state.data[k] || typeof state.data[k] !== 'object') state.data[k] = {};
+  if (unaCol) state.data[k][fila] = valor;
+  else { if (!state.data[k][fila]) state.data[k][fila] = {}; state.data[k][fila][col] = valor; }
+  guardar();
+}
+function agregarFila(k) { if (!Array.isArray(state.data[k])) state.data[k] = []; state.data[k].push({}); guardar(); render(); }
+function quitarFila(k, i) { state.data[k].splice(i, 1); guardar(); render(); }
+function setFila(k, i, col, v) { if (!state.data[k][i]) state.data[k][i] = {}; state.data[k][i][col] = v; guardar(); }
+
+// Sin conexión los archivos se guardan como dataUrl y viajan dentro del .json.
+function campoDeRuta(ruta) {
+  let anidado = null;
+  let r = ruta;
+  if (r.endsWith('-kmz')) { anidado = 'archivo'; r = r.slice(0, -4); }
+  const k = r.replace(/-([a-z])/g, (m, c) => c.toUpperCase());
+  return { k, anidado };
+}
+function subirArchivo(ruta, input) {
+  const f = input.files && input.files[0];
+  if (!f) return;
+  const { k, anidado } = campoDeRuta(ruta);
+  const fr = new FileReader();
+  fr.onload = () => {
+    const a = { dataUrl: fr.result, originalName: f.name, mimetype: f.type || '', url: fr.result };
+    if (anidado) state.data[k] = Object.assign({ puntos: [] }, state.data[k] || {}, { [anidado]: a });
+    else state.data[k] = a;
+    guardar(); render();
+  };
+  fr.readAsDataURL(f);
+}
+function quitarArchivo(ruta) {
+  const { k, anidado } = campoDeRuta(ruta);
+  if (anidado) state.data[k] = Object.assign({}, state.data[k] || {}, { [anidado]: null });
+  else state.data[k] = null;
+  guardar(); render();
+}
+
+function gpsActual() {
+  return new Promise((res, rej) => {
+    if (!navigator.geolocation) return rej(new Error('Este dispositivo no permite ubicación.'));
+    navigator.geolocation.getCurrentPosition(
+      (p) => res({ lat: +p.coords.latitude.toFixed(6), lng: +p.coords.longitude.toFixed(6) }),
+      (e) => rej(new Error('No se pudo obtener la ubicación: ' + e.message)),
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+  });
+}
+async function usarMiUbicacion(k) {
+  try { const p = await gpsActual(); setCampo(k, p.lat + ', ' + p.lng); render(); }
+  catch (e) { aviso(e.message, true); }
+}
+async function marcarPunto(k) {
+  try {
+    const p = await gpsActual();
+    const v = state.data[k] || { archivo: null, puntos: [] };
+    v.puntos = (v.puntos || []).concat([p]);
+    state.data[k] = v; guardar(); render();
+  } catch (e) { aviso(e.message, true); }
+}
+function deshacerPunto(k) { state.data[k].puntos.pop(); guardar(); render(); }
+function borrarContorno(k) { state.data[k].puntos = []; guardar(); render(); }
+function bajarKml(k) {
+  const pts = (state.data[k] || {}).puntos || [];
+  const coords = pts.concat([pts[0]]).map((p) => p.lng + ',' + p.lat + ',0').join(' ');
+  bajar('contorno.kml',
+    '<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><Placemark>' +
+    '<name>' + esc(state.data.establecimiento || 'Establecimiento') + '</name><Polygon><outerBoundaryIs><LinearRing>' +
+    '<coordinates>' + coords + '</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark></Document></kml>',
+    'application/vnd.google-earth.kml+xml');
+}
+
+function subirFoto(slot, input) {
+  const f = input.files && input.files[0];
+  if (!f) return;
+  const fr = new FileReader();
+  fr.onload = async () => {
+    let p = null;
+    try { p = await gpsActual(); } catch (e) { /* la foto sin GPS igual sirve */ }
+    state.fotos = state.fotos.filter((x) => x.slotIndex !== slot);
+    state.fotos.push({ slotIndex: slot, dataUrl: fr.result, mimetype: f.type, lat: p && p.lat, lng: p && p.lng });
+    guardar(); render();
+  };
+  fr.readAsDataURL(f);
+}
+function borrarFoto(slot) { state.fotos = state.fotos.filter((x) => x.slotIndex !== slot); guardar(); render(); }
+
+// --- exportar / retomar ---
+function bajar(nombre, contenido, tipo) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([contenido], { type: tipo || 'application/json' }));
+  a.download = nombre; a.click();
+  URL.revokeObjectURL(a.href);
+}
+function exportar() {
+  const nombre = (state.data.establecimiento || 'diagnostico').replace(/[^\w\-]+/g, '-').toLowerCase();
+  bajar('ganaderia-' + nombre + '-' + new Date().toISOString().slice(0, 10) + '.json',
+    JSON.stringify({ data: state.data, fotos: state.fotos }, null, 2));
+  state.sinExportar = false;
+  localStorage.setItem(CLAVE, JSON.stringify({ data: state.data, fotos: state.fotos, sinExportar: false }));
+  pintarEstado();
+}
+function abrirArchivo(input) {
+  const f = input.files && input.files[0];
+  if (!f) return;
+  const fr = new FileReader();
+  fr.onload = () => {
+    try {
+      const j = JSON.parse(fr.result);
+      if (!j.data) throw new Error('El archivo no tiene datos de diagnóstico.');
+      state.data = MOTOR.normalizar(j.data);
+      state.fotos = j.fotos || [];
+      guardar(); render();
+      aviso('Diagnóstico abierto. Podés seguir cargándolo.');
+    } catch (e) { aviso('No se pudo abrir: ' + e.message, true); }
+  };
+  fr.readAsText(f);
+}
+function empezarDeCero() {
+  if (!confirm('Se borra lo cargado en este teléfono. ¿Seguro?')) return;
+  localStorage.removeItem(CLAVE);
+  state.data = MOTOR.emptyData(); state.fotos = []; state.sinExportar = false;
+  render();
+}
+
+// --- pantalla ---
+function pintarEstado() {
+  const el = document.getElementById('estado');
+  if (!el) return;
+  const v = MOTOR.validar(state.data, state.fotos.length);
+  const pct = MOTOR.completeness(state.data, state.fotos.length).pct;
+  el.innerHTML = '<b>' + pct + '% completo</b> · ' +
+    (v.faltan.length ? v.faltan.length + ' dato(s) obligatorio(s) sin cargar' : 'datos obligatorios completos') +
+    (state.sinExportar ? ' · <span style="color:#9B1C1C">sin exportar</span>' : ' · exportado');
+}
+
+function render() {
+  const vis = MOTOR.solapasVisibles(state.data).filter((s) => !s.especial || s.especial === 'fotos');
+  if (!vis.some((s) => s.id === state.solapa)) state.solapa = vis[0].id;
+  const tabs = vis.map((s) => '<button class="' + (state.solapa === s.id ? 'active' : '') + '" onclick="irSolapa(\'' + s.id + '\')">' + esc(s.tituloCorto || s.titulo) + '</button>').join('');
+
+  const solapa = SOLAPAS.find((s) => s.id === state.solapa);
+  let cuerpo;
+  if (solapa.especial === 'fotos') cuerpo = pantallaFotos();
+  else if (solapa.pendiente) cuerpo = '<div class="section-card"><div class="empty-state">Esta solapa todavía no tiene campos cargados.</div></div>';
+  else {
+    cuerpo = (solapa.grupos || []).filter((g) => MOTOR.visible(g, state.data)).map((g) => {
+      const campos = (g.campos || []).filter((c) => MOTOR.visible(c, state.data));
+      if (!campos.length) return '';
+      return '<div class="section-card"><div class="section-title"><i class="ti ' + esc(solapa.icono || 'ti-forms') + '"></i> ' +
+        esc(g.titulo || solapa.titulo) + '</div>' + agruparEnFilas(campos, state.data) + '</div>';
+    }).join('');
+  }
+
+  const i = vis.findIndex((s) => s.id === state.solapa);
+  const nav = '<div class="nav-row">' +
+    (i > 0 ? '<button class="nav-btn" onclick="irSolapa(\'' + vis[i - 1].id + '\')">« ' + esc(vis[i - 1].tituloCorto || vis[i - 1].titulo) + '</button>' : '<span></span>') +
+    (i < vis.length - 1 ? '<button class="nav-btn primary" onclick="irSolapa(\'' + vis[i + 1].id + '\')">' + esc(vis[i + 1].tituloCorto || vis[i + 1].titulo) + ' »</button>' : '<span></span>') +
+    '</div>';
+
+  document.getElementById('tabs').innerHTML = tabs;
+  document.getElementById('cuerpo').innerHTML = cuerpo + nav;
+  pintarEstado();
+}
+function irSolapa(id) { state.solapa = id; render(); }
+
+function pantallaFotos() {
+  const slots = [0, 1, 2, 3, 4, 5].map((i) => {
+    const f = state.fotos.find((x) => x.slotIndex === i);
+    if (f) return '<div class="photo-slot"><img src="' + esc(f.dataUrl) + '" alt="Foto ' + (i + 1) + '">' +
+      '<div class="hint">' + (f.lat != null ? f.lat + ', ' + f.lng : 'Sin coordenadas') + '</div>' +
+      '<button class="add-row-btn" style="margin:4px 0 0" onclick="borrarFoto(' + i + ')">Quitar</button></div>';
+    return '<div class="photo-slot empty"><div class="hint">Foto ' + (i + 1) + '</div>' +
+      '<input type="file" accept="image/*" capture="environment" onchange="subirFoto(' + i + ',this)"></div>';
+  }).join('');
+  return '<div class="section-card"><div class="section-title"><i class="ti ti-camera"></i> Fotos del establecimiento</div>' +
+    '<div class="hint" style="margin-bottom:8px">Hasta 6 fotos, con las coordenadas del lugar.</div>' +
+    '<div class="photo-grid">' + slots + '</div></div>';
+}
+
+let avisoTimer = null;
+function aviso(msg, esError) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.className = 'show' + (esError ? ' error' : '');
+  clearTimeout(avisoTimer);
+  avisoTimer = setTimeout(() => { t.className = ''; }, esError ? 4500 : 2000);
+}
+
+window.addEventListener('beforeunload', (e) => { if (state.sinExportar) { e.preventDefault(); e.returnValue = ''; } });
+
+Object.assign(window, {
+  setCampo, setCampoYRedibujar, setChip, alternar, setTablaFija, agregarFila, quitarFila, setFila,
+  subirArchivo, quitarArchivo, usarMiUbicacion, marcarPunto, deshacerPunto, borrarContorno, bajarKml,
+  subirFoto, borrarFoto, irSolapa, exportar, abrirArchivo, empezarDeCero
+});
+
+cargar();
+render();
+`;
+
+function htmlOffline() {
+  return `<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Carga sin conexión — Diagnóstico de Ganadería Sostenible</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/2.44.0/iconfont/tabler-icons.min.css">
+<style>
+${CSS()}
+.offline-head{background:#1C2443;color:#fff;padding:12px 16px}
+.offline-head h1{font-size:15px;margin:0}
+.offline-head p{font-size:11.5px;opacity:.8;margin:2px 0 0}
+.offline-acciones{display:flex;gap:8px;flex-wrap:wrap;padding:10px 16px;background:#fff;border-bottom:1px solid var(--border)}
+#estado{padding:6px 16px;font-size:12px;background:#F6F7FB;border-bottom:1px solid var(--border)}
+</style>
+</head>
+<body>
+<div class="app" style="display:flex">
+  <div class="offline-head">
+    <h1>Diagnóstico de Ganadería Sostenible — carga sin conexión</h1>
+    <p>Se guarda solo en este teléfono. Al volver a tener señal, exportá el archivo e importalo en la app.</p>
+  </div>
+  <div class="offline-acciones">
+    <button class="add-row-btn" style="margin:0" onclick="exportar()"><i class="ti ti-download"></i> Exportar archivo</button>
+    <label class="add-row-btn" style="margin:0;cursor:pointer"><i class="ti ti-folder-open"></i> Abrir archivo
+      <input type="file" accept=".json" style="display:none" onchange="abrirArchivo(this)"></label>
+    <button class="add-row-btn" style="margin:0" onclick="empezarDeCero()"><i class="ti ti-trash"></i> Empezar de cero</button>
+  </div>
+  <div id="estado"></div>
+  <div class="tabs" id="tabs"></div>
+  <div class="content" id="cuerpo"></div>
+</div>
+<div id="toast"></div>
+<script>
+${bundle()}
+</script>
+<script>
+${APP}
+</script>
+</body>
+</html>`;
+}
+
+module.exports = { htmlOffline };

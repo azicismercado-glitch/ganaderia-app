@@ -1,0 +1,193 @@
+// ============================================================================
+// MOTOR — lee la definición y la convierte en: datos vacíos, visibilidad,
+// validación para firmar, grado de avance y recorrido para el PDF/Excel.
+// ============================================================================
+// Todo lo que antes había que escribir a mano en 5 lugares distintos (pantalla,
+// offline, PDF, impresión y planilla) sale de acá.
+// ============================================================================
+
+const { SOLAPAS, REGLAS } = require('./definicion');
+
+function has(v) {
+  if (v === null || v === undefined) return false;
+  if (Array.isArray(v)) return v.length > 0;
+  if (typeof v === 'object') return Object.values(v).some((x) => has(x));
+  return String(v).trim() !== '';
+}
+
+// --- visibilidad -----------------------------------------------------------
+const visible = (obj, d) => (typeof obj.cuando === 'function' ? !!obj.cuando(d) : true);
+
+function solapasVisibles(d) {
+  return SOLAPAS.filter((s) => visible(s, d));
+}
+
+// Recorre todos los campos visibles, en orden, agrupados por solapa y grupo.
+// fn(campo, grupo, solapa)
+function recorrerCampos(d, fn, { soloVisibles = true } = {}) {
+  for (const solapa of SOLAPAS) {
+    if (soloVisibles && !visible(solapa, d)) continue;
+    for (const grupo of solapa.grupos || []) {
+      if (soloVisibles && !visible(grupo, d)) continue;
+      for (const campo of grupo.campos || []) {
+        if (soloVisibles && !visible(campo, d)) continue;
+        fn(campo, grupo, solapa);
+      }
+    }
+  }
+}
+
+// --- datos vacíos ----------------------------------------------------------
+function valorInicial(campo) {
+  switch (campo.tipo) {
+    case 'multi': return [];
+    case 'tablaFija': return {};
+    case 'tablaDinamica': return [];
+    case 'repetidor': return [];
+    case 'archivo': return null;
+    case 'contorno': return { archivo: null, puntos: [] };
+    case 'sino': case 'sinoNc': case 'lista': return '';
+    case 'calculado': case 'nota': return undefined;
+    default: return '';
+  }
+}
+
+function emptyData() {
+  const d = {};
+  recorrerCampos({}, (campo) => {
+    const v = valorInicial(campo);
+    if (v !== undefined) d[campo.k] = v;
+    if (campo.otro) d[campo.k + 'OtroDetalle'] = '';
+  }, { soloVisibles: false });
+  // Bloques que no son campos del formulario pero viven en el mismo "data".
+  d.indicadores = [];
+  return d;
+}
+
+// Diagnósticos guardados antes de agregar un campo nuevo no tienen esa clave:
+// se completa con el valor inicial para que las solapas no se rompan al abrir.
+function normalizar(d) {
+  if (!d || typeof d !== 'object') d = {};
+  recorrerCampos(d, (campo) => {
+    const v = valorInicial(campo);
+    if (v === undefined) return;
+    if (d[campo.k] === undefined || d[campo.k] === null) d[campo.k] = v;
+    if (campo.tipo === 'multi' && !Array.isArray(d[campo.k])) d[campo.k] = d[campo.k] ? [d[campo.k]] : [];
+    if ((campo.tipo === 'tablaDinamica' || campo.tipo === 'repetidor') && !Array.isArray(d[campo.k])) d[campo.k] = [];
+    if (campo.tipo === 'tablaFija' && typeof d[campo.k] !== 'object') d[campo.k] = {};
+    if (campo.tipo === 'contorno' && (typeof d[campo.k] !== 'object' || !d[campo.k])) d[campo.k] = { archivo: null, puntos: [] };
+    if (campo.otro && d[campo.k + 'OtroDetalle'] === undefined) d[campo.k + 'OtroDetalle'] = '';
+  }, { soloVisibles: false });
+  if (!Array.isArray(d.indicadores)) d.indicadores = [];
+  return d;
+}
+
+// --- valor cargado de un campo (incluye calculados) ------------------------
+function valorDe(campo, d) {
+  if (campo.tipo === 'calculado') return campo.calc ? campo.calc(d) : '';
+  return d[campo.k];
+}
+
+// Un campo obligatorio está "completo" si tiene algo cargado. Para tablas,
+// alcanza con una fila con datos.
+function campoCompleto(campo, d) {
+  const v = valorDe(campo, d);
+  if (campo.tipo === 'tablaDinamica' || campo.tipo === 'repetidor') {
+    return Array.isArray(v) && v.some((fila) => has(fila));
+  }
+  if (campo.tipo === 'tablaFija') {
+    return v && typeof v === 'object' && Object.values(v).some((x) => has(x));
+  }
+  if (campo.tipo === 'contorno') return has(v && v.archivo) || (v && (v.puntos || []).length >= 3);
+  return has(v);
+}
+
+// --- validación para firmar -----------------------------------------------
+// Devuelve { faltan: [...], errores: [...], avisos: [...] }
+function validar(data, fotosCount) {
+  const d = normalizar({ ...data });
+  const faltan = [];
+  recorrerCampos(d, (campo, grupo, solapa) => {
+    if (!campo.firma) return;
+    if (!campoCompleto(campo, d)) faltan.push(`${campo.label} (solapa ${solapa.titulo})`);
+  });
+  if ((fotosCount || 0) === 0) faltan.push('Al menos una foto (solapa Fotos)');
+
+  const errores = [];
+  const avisos = [];
+  for (const regla of REGLAS) {
+    let activa = false;
+    try { activa = !!regla.cuando(d); } catch (e) { activa = false; }
+    if (!activa) continue;
+    const texto = typeof regla.mensaje === 'function' ? regla.mensaje(d) : regla.mensaje;
+    (regla.nivel === 'error' ? errores : avisos).push({ texto, destacar: !!regla.destacar });
+  }
+  return { faltan, errores, avisos };
+}
+
+function missingForSign(data, fotosCount) {
+  const v = validar(data, fotosCount);
+  return [...v.faltan, ...v.errores.map((e) => e.texto)];
+}
+
+// --- grado de avance por solapa -------------------------------------------
+function completeness(data, fotosCount) {
+  const d = normalizar({ ...data });
+  const secs = {};
+  let done = 0, total = 0;
+
+  for (const solapa of solapasVisibles(d)) {
+    if (solapa.especial || solapa.pendiente) continue;
+    const req = [];
+    for (const grupo of solapa.grupos || []) {
+      if (!visible(grupo, d)) continue;
+      for (const campo of grupo.campos || []) {
+        if (!visible(campo, d) || !campo.firma) continue;
+        req.push(campoCompleto(campo, d));
+      }
+    }
+    if (!req.length) continue;
+    const ok = req.filter(Boolean).length;
+    secs[solapa.id] = { label: solapa.titulo, done: ok, total: req.length, state: ok === req.length ? 'ok' : ok > 0 ? 'part' : 'no' };
+    done += ok; total += req.length;
+  }
+  const fOk = (fotosCount || 0) > 0;
+  secs.fotos = { label: 'Fotos', done: fOk ? 1 : 0, total: 1, state: fOk ? 'ok' : 'no' };
+  done += fOk ? 1 : 0; total += 1;
+
+  return { secs, pct: total ? Math.round((done / total) * 100) : 0 };
+}
+
+// --- texto legible de cualquier valor (PDF, impresión, Excel) -------------
+function textoDe(campo, d) {
+  const v = valorDe(campo, d);
+  if (!has(v)) return '';
+  switch (campo.tipo) {
+    case 'multi': {
+      let t = v.join(', ');
+      const det = d[campo.k + 'OtroDetalle'];
+      if (campo.otro && has(det)) t += ` (otro: ${det})`;
+      return t;
+    }
+    case 'lista': {
+      const det = d[campo.k + 'OtroDetalle'];
+      return campo.otro && has(det) ? `${v} (${det})` : String(v);
+    }
+    case 'tablaFija':
+      return (campo.filas || []).filter((f) => has(v[f])).map((f) => `${f}: ${v[f]}`).join(' · ');
+    case 'contorno': {
+      const partes = [];
+      if (v.archivo) partes.push(`archivo ${v.archivo.originalName || ''}`.trim());
+      if ((v.puntos || []).length) partes.push(`${v.puntos.length} puntos marcados con GPS`);
+      return partes.join(' · ');
+    }
+    case 'archivo': return v.originalName || 'archivo adjunto';
+    default: return String(v);
+  }
+}
+
+module.exports = {
+  has, visible, solapasVisibles, recorrerCampos,
+  emptyData, normalizar, valorInicial, valorDe, campoCompleto,
+  validar, missingForSign, completeness, textoDe
+};

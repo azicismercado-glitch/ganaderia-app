@@ -1,0 +1,35 @@
+{
+  "name": "ganaderia-app",
+  "version": "0.1.0",
+  "description": "Diagnóstico de Ganadería Sostenible (bovinos de carne) — CFI",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "nodemon server/index.js",
+    "migrate": "node server/migrate.js",
+    "seed": "node server/seed.js",
+    "test:local": "node tools/prueba-local.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cloudinary": "^2.5.1",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "exceljs": "^4.4.0",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.4.1",
+    "helmet": "^8.0.0",
+    "jsonwebtoken": "^9.0.2",
+    "multer": "^2.0.1",
+    "nodemailer": "^10.6.2",
+    "pdfkit": "^0.15.2",
+    "pg": "^8.13.1"
+  },
+  "devDependencies": {
+    "embedded-postgres": "^18.4.0-beta.17",
+    "nodemon": "^3.1.9"
+  },
+  "overrides": {
+    "uuid": "^11.1.0"
+  }
+}
