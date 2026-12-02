@@ -2,9 +2,15 @@
 // DIBUJO DE LOS CAMPOS — compartido por la app y por el formulario offline.
 // ============================================================================
 // Las dos pantallas generan el MISMO HTML a partir de la misma definición.
-// Lo único que cambia es quién implementa los manejadores (setCampo,
-// alternar, subirArchivo, ...): la app los manda al servidor y el offline los
-// guarda en el navegador. Por eso acá sólo se arma el HTML.
+// Lo único que cambia es quién implementa las acciones (setCampo, alternar,
+// subirArchivo, ...): la app las manda al servidor y el offline las guarda en
+// el navegador. Acá sólo se arma el HTML.
+//
+// NADA de onclick/oninput dentro del HTML: cada control declara qué acción
+// dispara con atributos data-ac/data-k/..., y cada pantalla engancha UN solo
+// escuchador por tipo de evento (ver despachador() más abajo). Así la política
+// de contenido puede bloquear los manejadores en línea (script-src-attr
+// 'none'), que es por donde entra la mayoría de los XSS.
 // ============================================================================
 
 const MOTOR = require('./motor');
@@ -24,68 +30,140 @@ const puedeEditar = () => editable;
 
 const rutaDe = (k) => k.replace(/[A-Z]/g, (ch) => '-' + ch.toLowerCase());
 
-// ------------------------------------------------- dibujar UN campo --------
-function renderCampo(c, d) {
+// Arma los atributos de una acción: ac('setChip',{k:'x',v:'Sí'}) produce
+// ' data-ac="setChip" data-k="x" data-v="Sí"'. Todo escapado.
+function ac(nombre, args) {
+  let s = ` data-ac="${esc(nombre)}"`;
+  for (const k in (args || {})) {
+    const v = args[k];
+    if (v === undefined || v === null || v === '') continue;
+    s += ` data-${esc(k)}="${esc(v)}"`;
+  }
+  return s;
+}
+
+// ============================================================================
+// DESPACHADOR — lo usan las dos pantallas.
+// ============================================================================
+// acciones = { click: {...}, input: {...}, change: {...}, enter: {...} }
+// Cada manejador recibe (datos, elemento, evento), donde "datos" es el
+// dataset del elemento (data-k -> datos.k, data-i -> datos.i, ...).
+function despachador(raiz, acciones) {
+  const enganchar = (evento, mapa) => {
+    raiz.addEventListener(evento, (ev) => {
+      const el = ev.target.closest('[data-ac]');
+      if (!el || !raiz.contains(el)) return;
+      const fn = mapa[el.dataset.ac];
+      if (!fn) return;
+      if (evento === 'click') ev.preventDefault();
+      fn(el.dataset, el, ev);
+    });
+  };
+  enganchar('click', acciones.click || {});
+  enganchar('input', acciones.input || {});
+  enganchar('change', acciones.change || {});
+
+  // Enter en los campos de login y similares: data-enter="nombreDeAccion".
+  raiz.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Enter') return;
+    const el = ev.target.closest('[data-enter]');
+    if (!el) return;
+    const fn = (acciones.enter || {})[el.dataset.enter];
+    if (!fn) return;
+    ev.preventDefault();
+    fn(el.dataset, el, ev);
+  });
+}
+
+// ============================================================================
+// UN CAMPO
+// ============================================================================
+// c    definición del campo
+// d    los datos completos del diagnóstico (para las condiciones)
+// ctx  si el campo vive dentro de un repetidor: { k, i, item }
+function renderCampo(c, d, ctx) {
   const dis = puedeEditar() ? '' : 'disabled';
   const req = c.firma ? ' <span class="req">*</span>' : '';
   const hint = c.hint ? `<div class="hint">${esc(c.hint)}</div>` : '';
-  const label = `<label>${esc(c.label)}${req}${c.unidad && c.tipo === 'numero' ? ` <span class="hint" style="font-weight:400">(${esc(c.unidad)})</span>` : ''}</label>`;
-  const v = d[c.k];
+  const unidadEnLabel = c.unidad && c.tipo === 'numero' ? ` <span class="hint" style="font-weight:400">(${esc(c.unidad)})</span>` : '';
+  const label = `<label>${esc(c.label)}${req}${unidadEnLabel}</label>`;
   const envolver = (dentro) => `<div class="field-group">${label}${dentro}${hint}</div>`;
+
+  // Dentro de un repetidor el valor vive en el ítem y las acciones llevan
+  // índice; fuera, en la raíz de los datos.
+  const dentroRep = !!ctx;
+  const base = dentroRep ? { k: ctx.k, i: ctx.i, sk: c.k } : { k: c.k };
+  const v = dentroRep ? (ctx.item || {})[c.k] : d[c.k];
+  const A = (accion, extra) => ac(dentroRep ? accion + 'Rep' : accion, Object.assign({}, base, extra));
+  const detalleOtro = dentroRep ? (ctx.item || {})[c.k + 'OtroDetalle'] : d[c.k + 'OtroDetalle'];
+  const Aotro = () => (dentroRep
+    ? ac('setCampoRep', { k: ctx.k, i: ctx.i, sk: c.k + 'OtroDetalle' })
+    : ac('setCampo', { k: c.k + 'OtroDetalle' }));
 
   switch (c.tipo) {
     case 'texto':
-      return envolver(`<input type="text" value="${esc(v)}" ${dis} placeholder="${esc(c.placeholder || '')}" oninput="setCampo('${c.k}',this.value)">`);
+      return envolver(`<input type="text" value="${esc(v)}" ${dis} placeholder="${esc(c.placeholder || '')}"${A('setCampo')}>`);
+
     case 'textoLargo':
-      return envolver(`<textarea ${dis} oninput="setCampo('${c.k}',this.value)">${esc(v)}</textarea>`);
+      return envolver(`<textarea ${dis}${A('setCampo')}>${esc(v)}</textarea>`);
+
     case 'numero':
-      return envolver(`<input type="number" step="any" value="${esc(v)}" ${dis} oninput="setCampo('${c.k}',this.value)">`);
+      return envolver(`<input type="number" step="any" value="${esc(v)}" ${dis}${A('setCampo')}>`);
+
     case 'calculado': {
       const calc = MOTOR.valorDe(c, d);
       return envolver(`<input type="text" value="${esc(calc ? calc + (c.unidad ? ' ' + c.unidad : '') : '—')}" disabled>`);
     }
+
     case 'sino':
-      return envolver(`<div class="chip-group">${['Sí', 'No'].map((o) => chip(v, o, c.k)).join('')}</div>`);
+      return envolver(`<div class="chip-group">${['Sí', 'No'].map((o) => chip(v, o, A('setChip', { v: o }))).join('')}</div>`);
+
     case 'sinoNc':
-      return envolver(`<div class="chip-group">${['Sí', 'No', 'No corresponde'].map((o) => chip(v, o, c.k)).join('')}</div>`);
+      return envolver(`<div class="chip-group">${['Sí', 'No', 'No corresponde'].map((o) => chip(v, o, A('setChip', { v: o }))).join('')}</div>`);
+
     case 'lista': {
-      const sel = `<select ${dis} onchange="setCampoYRedibujar('${c.k}',this.value)">
+      const sel = `<select ${dis}${A('setCampoYRedibujar')}>
         <option value="">Elegir…</option>
         ${(c.opciones || []).map((o) => `<option value="${esc(o)}" ${v === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}
       </select>`;
       const otro = c.otro && /^otr[ao]$/i.test(String(v || ''))
-        ? `<input type="text" style="margin-top:6px" placeholder="Detalle" value="${esc(d[c.k + 'OtroDetalle'])}" ${dis} oninput="setCampo('${c.k}OtroDetalle',this.value)">` : '';
+        ? `<input type="text" style="margin-top:6px" placeholder="Detalle" value="${esc(detalleOtro)}" ${dis}${Aotro()}>` : '';
       return envolver(sel + otro);
     }
+
     case 'multi': {
       const arrv = Array.isArray(v) ? v : [];
       const chips = `<div class="chip-group">${(c.opciones || []).map((o) =>
-        `<div class="chip ${arrv.includes(o) ? 'selected' : ''} ${puedeEditar() ? '' : 'disabled'}" ${puedeEditar() ? `onclick="alternar('${c.k}','${esc(o)}')"` : ''}>${esc(o)}</div>`).join('')}</div>`;
+        `<div class="chip ${arrv.includes(o) ? 'selected' : ''} ${puedeEditar() ? '' : 'disabled'}"${puedeEditar() ? A('alternar', { v: o }) : ''}>${esc(o)}</div>`).join('')}</div>`;
       const otro = c.otro && arrv.some((x) => /^otr[ao]$/i.test(x))
-        ? `<input type="text" style="margin-top:6px" placeholder="Detalle" value="${esc(d[c.k + 'OtroDetalle'])}" ${dis} oninput="setCampo('${c.k}OtroDetalle',this.value)">` : '';
+        ? `<input type="text" style="margin-top:6px" placeholder="Detalle" value="${esc(detalleOtro)}" ${dis}${Aotro()}>` : '';
       return envolver(chips + otro);
     }
-    case 'tablaFija': return envolver(tablaFija(c, d));
-    case 'tablaDinamica': return envolver(tablaDinamica(c, d));
+
     case 'coordenadas':
       return envolver(`<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-        <input type="text" style="flex:1;min-width:180px" value="${esc(v)}" ${dis} placeholder="${esc(c.placeholder || '')}" oninput="setCampo('${c.k}',this.value)">
-        ${puedeEditar() ? `<button class="add-row-btn" style="margin:0" type="button" onclick="usarMiUbicacion('${c.k}')"><i class="ti ti-current-location"></i> Usar mi ubicación</button>` : ''}
+        <input type="text" style="flex:1;min-width:170px" value="${esc(v)}" ${dis} placeholder="${esc(c.placeholder || 'Ej: -31.4201, -64.1888')}"${A('setCampo')}>
+        ${puedeEditar() ? `<button type="button" class="add-row-btn" style="margin:0"${A('usarMiUbicacion')}><i class="ti ti-current-location"></i> Usar mi ubicación</button>` : ''}
       </div>`);
+
+    case 'tablaFija': return envolver(tablaFija(c, d));
+    case 'tablaDinamica': return envolver(tablaDinamica(c, d));
+    case 'repetidor': return repetidor(c, d);
     case 'contorno': return envolver(widgetContorno(c, d));
     case 'archivo': return envolver(widgetArchivo(c, d));
     case 'nota': return `<div class="hint" style="margin:6px 0">${esc(c.label)}</div>`;
+
     default:
-      return envolver(`<input type="text" value="${esc(v)}" ${dis} oninput="setCampo('${c.k}',this.value)">`);
+      return envolver(`<input type="text" value="${esc(v)}" ${dis}${A('setCampo')}>`);
   }
 }
 
-// chip(valorActual, valor, clave) — el orden importa: invertir valor y
-// etiqueta hacía que una opción nunca se reconociera como elegida.
-function chip(actual, valor, clave) {
+// chip(valorActual, valorDeEsteChip, atributosDeAccion) — el orden importa:
+// invertir valor y etiqueta hacía que una opción nunca se reconociera como
+// elegida.
+function chip(actual, valor, attrs) {
   const sel = actual === valor;
-  const ed = puedeEditar();
-  return `<div class="chip ${sel ? 'selected' : ''} ${ed ? '' : 'disabled'}" ${ed ? `onclick="setChip('${clave}','${esc(valor)}')"` : ''}>${esc(valor)}</div>`;
+  return `<div class="chip ${sel ? 'selected' : ''} ${puedeEditar() ? '' : 'disabled'}"${puedeEditar() ? attrs : ''}>${esc(valor)}</div>`;
 }
 
 function tablaFija(c, d) {
@@ -96,8 +174,8 @@ function tablaFija(c, d) {
   const filas = (c.filas || []).map((f) => {
     const celdas = cols.map((col) => {
       const val = unaCol ? valores[f] : (valores[f] || {})[col.k];
-      return `<td><input type="${col.tipo === 'numero' ? 'number' : 'text'}" step="any" value="${esc(val)}" ${dis}
-        oninput="setTablaFija('${c.k}','${esc(f)}','${esc(col.k)}',this.value,${unaCol})"></td>`;
+      const attrs = ac('setTablaFija', { k: c.k, f, c: col.k, una: unaCol ? '1' : '' });
+      return `<td><input type="${col.tipo === 'numero' ? 'number' : 'text'}" step="any" value="${esc(val)}" ${dis}${attrs}></td>`;
     }).join('');
     return `<tr><td style="white-space:nowrap">${esc(f)}</td>${celdas}</tr>`;
   }).join('');
@@ -113,25 +191,54 @@ function tablaFija(c, d) {
 function tablaDinamica(c, d) {
   const dis = puedeEditar() ? '' : 'disabled';
   const cols = c.columnas || [];
-  const filas = (d[c.k] || []);
+  const filas = d[c.k] || [];
   const cuerpo = filas.map((f, i) => {
     const celdas = cols.map((col) => {
+      const attrs = ac('setFila', { k: c.k, i, c: col.k });
       if (col.tipo === 'lista') {
-        return `<td><select ${dis} onchange="setFila('${c.k}',${i},'${esc(col.k)}',this.value)">
+        return `<td><select ${dis}${attrs}>
           <option value="">Elegir…</option>
           ${(col.opciones || []).map((o) => `<option value="${esc(o)}" ${f[col.k] === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}
         </select></td>`;
       }
-      return `<td><input type="${col.tipo === 'numero' ? 'number' : 'text'}" step="any" value="${esc(f[col.k])}" ${dis}
-        oninput="setFila('${c.k}',${i},'${esc(col.k)}',this.value)"></td>`;
+      return `<td><input type="${col.tipo === 'numero' ? 'number' : 'text'}" step="any" value="${esc(f[col.k])}" ${dis}${attrs}></td>`;
     }).join('');
-    const quitar = puedeEditar() ? `<td><button class="row-remove" type="button" onclick="quitarFila('${c.k}',${i})"><i class="ti ti-trash"></i></button></td>` : '';
+    const quitar = puedeEditar()
+      ? `<td><button type="button" class="row-remove"${ac('quitarFila', { k: c.k, i })}><i class="ti ti-trash"></i></button></td>` : '';
     return `<tr>${celdas}${quitar}</tr>`;
   }).join('');
   const agregar = puedeEditar()
-    ? `<button class="add-row-btn" type="button" onclick="agregarFila('${c.k}')"><i class="ti ti-plus"></i> Agregar ${esc(c.etiquetaFila || 'fila')}</button>` : '';
+    ? `<button type="button" class="add-row-btn"${ac('agregarFila', { k: c.k })}><i class="ti ti-plus"></i> Agregar ${esc(c.etiquetaFila || 'fila')}</button>` : '';
   return `<div class="table-scroll"><table><thead><tr>${cols.map((col) => `<th>${esc(col.label)}</th>`).join('')}${puedeEditar() ? '<th></th>' : ''}</tr></thead>
     <tbody>${cuerpo || `<tr><td colspan="${cols.length + 1}" class="hint">Sin filas cargadas.</td></tr>`}</tbody></table></div>${agregar}`;
+}
+
+// Repetidor: una tarjeta por ítem, cada una con sus propios campos. Se usa
+// para los sitios de observación de suelo y vegetación, donde cada sitio
+// lleva su propio juego completo de indicadores.
+function repetidor(c, d) {
+  const items = Array.isArray(d[c.k]) ? d[c.k] : [];
+  const tarjetas = items.map((item, i) => {
+    const campos = agruparEnFilas(
+      (c.campos || []).filter((sc) => (typeof sc.cuando === 'function' ? sc.cuando(d, item) : true)),
+      d, { k: c.k, i, item }
+    );
+    const titulo = item[c.campoTitulo || 'nombre'] || `${c.etiquetaItem || 'Ítem'} ${i + 1}`;
+    const quitar = puedeEditar()
+      ? `<button type="button" class="row-remove"${ac('quitarItem', { k: c.k, i })}><i class="ti ti-trash"></i></button>` : '';
+    return `<div class="rep-item">
+      <div class="rep-head"><b>${esc(titulo)}</b>${quitar}</div>
+      ${campos}
+    </div>`;
+  }).join('');
+  const agregar = puedeEditar()
+    ? `<button type="button" class="add-row-btn"${ac('agregarItem', { k: c.k })}><i class="ti ti-plus"></i> Agregar ${esc(c.etiquetaItem || 'ítem')}</button>` : '';
+  const vacio = items.length ? '' : `<div class="empty-state">Todavía no hay ${esc((c.etiquetaItem || 'ítem') + 's')} cargados.</div>`;
+  return `<div class="field-group">
+    <label>${esc(c.label)}${c.firma ? ' <span class="req">*</span>' : ''}</label>
+    ${c.hint ? `<div class="hint">${esc(c.hint)}</div>` : ''}
+    ${vacio}${tarjetas}${agregar}
+  </div>`;
 }
 
 function widgetArchivo(c, d) {
@@ -139,11 +246,11 @@ function widgetArchivo(c, d) {
   if (a && a.url) {
     return `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
       <a href="${esc(a.url)}" target="_blank" rel="noopener"><i class="ti ti-paperclip"></i> ${esc(a.originalName || 'Ver archivo')}</a>
-      ${puedeEditar() ? `<button class="add-row-btn" style="margin:0" type="button" onclick="quitarArchivo('${rutaDe(c.k)}')">Quitar</button>` : ''}
+      ${puedeEditar() ? `<button type="button" class="add-row-btn" style="margin:0"${ac('quitarArchivo', { ruta: rutaDe(c.k) })}>Quitar</button>` : ''}
     </div>`;
   }
   const acepta = c.acepta === 'kmz' ? '.kmz,.kml' : 'image/*,application/pdf';
-  return `<input type="file" accept="${acepta}" ${puedeEditar() ? '' : 'disabled'} onchange="subirArchivo('${rutaDe(c.k)}',this)">`;
+  return `<input type="file" accept="${acepta}" ${puedeEditar() ? '' : 'disabled'}${ac('subirArchivo', { ruta: rutaDe(c.k) })}>`;
 }
 
 function widgetContorno(c, d) {
@@ -152,27 +259,29 @@ function widgetContorno(c, d) {
   const archivo = val.archivo
     ? `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
         <a href="${esc(val.archivo.url)}" target="_blank" rel="noopener"><i class="ti ti-map-pin"></i> ${esc(val.archivo.originalName || 'Ver archivo')}</a>
-        ${puedeEditar() ? `<button class="add-row-btn" style="margin:0" type="button" onclick="quitarArchivo('${rutaDe(c.k)}-kmz')">Quitar</button>` : ''}
+        ${puedeEditar() ? `<button type="button" class="add-row-btn" style="margin:0"${ac('quitarArchivo', { ruta: rutaDe(c.k) + '-kmz' })}>Quitar</button>` : ''}
       </div>`
-    : `<input type="file" accept=".kmz,.kml" ${puedeEditar() ? '' : 'disabled'} onchange="subirArchivo('${rutaDe(c.k)}-kmz',this)">`;
+    : `<input type="file" accept=".kmz,.kml" ${puedeEditar() ? '' : 'disabled'}${ac('subirArchivo', { ruta: rutaDe(c.k) + '-kmz' })}>`;
 
   const botones = puedeEditar() ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
-      <button class="add-row-btn" style="margin:0" type="button" onclick="marcarPunto('${c.k}')"><i class="ti ti-map-pin-plus"></i> Marcar punto</button>
-      ${pts.length ? `<button class="add-row-btn" style="margin:0" type="button" onclick="deshacerPunto('${c.k}')"><i class="ti ti-arrow-back-up"></i> Deshacer</button>
-      <button class="add-row-btn" style="margin:0" type="button" onclick="borrarContorno('${c.k}')"><i class="ti ti-trash"></i> Borrar contorno</button>` : ''}
+      <button type="button" class="add-row-btn" style="margin:0"${ac('marcarPunto', { k: c.k })}><i class="ti ti-map-pin-plus"></i> Marcar punto</button>
+      ${pts.length ? `<button type="button" class="add-row-btn" style="margin:0"${ac('deshacerPunto', { k: c.k })}><i class="ti ti-arrow-back-up"></i> Deshacer</button>
+      <button type="button" class="add-row-btn" style="margin:0"${ac('borrarContorno', { k: c.k })}><i class="ti ti-trash"></i> Borrar contorno</button>` : ''}
     </div>` : '';
   const resumen = pts.length
     ? `<b>${pts.length} punto${pts.length > 1 ? 's' : ''} marcado${pts.length > 1 ? 's' : ''}</b>${pts.length >= 3 ? ` · superficie aprox. <b>${areaHa(pts).toFixed(1)} ha</b>` : ' · faltan puntos para cerrar el contorno'}`
     : 'Todavía no hay puntos marcados.';
-  const bajar = pts.length >= 3 ? `<button class="add-row-btn" style="margin-top:6px" type="button" onclick="bajarKml('${c.k}')"><i class="ti ti-download"></i> Bajar contorno (.kml)</button>` : '';
+  const bajar = pts.length >= 3
+    ? `<button type="button" class="add-row-btn" style="margin-top:6px"${ac('bajarKml', { k: c.k })}><i class="ti ti-download"></i> Bajar contorno (.kml)</button>` : '';
+
   return `<div class="hint" style="margin-bottom:6px">Opción 1: subir archivo KMZ/KML</div>${archivo}
     <div class="hint" style="margin:10px 0 0">Opción 2: marcarlo con el GPS. Recorré el perímetro y tocá "Marcar punto" en cada esquina (mínimo 3).</div>
     ${botones}<div class="hint" style="margin-top:6px">${resumen}</div>${bajar}`;
 }
 
-
-
-function agruparEnFilas(campos, data) {
+// Campos marcados con fila:2 se muestran de a dos por renglón. "ctx" se pasa
+// cuando los campos viven dentro de un repetidor.
+function agruparEnFilas(campos, data, ctx) {
   let html = '';
   let buffer = [];
   const volcar = () => {
@@ -181,22 +290,24 @@ function agruparEnFilas(campos, data) {
     buffer = [];
   };
   for (const c of campos) {
-    const render = renderCampo(c, data);
+    const render = renderCampo(c, data, ctx);
     if (c.fila === 2) { buffer.push(render); if (buffer.length === 2) volcar(); }
     else { volcar(); html += render; }
   }
   volcar();
   return html;
 }
+
 function panelAvisos(d) {
-  const v = d.validacion || { errores: [], avisos: [] };
+  const v = (d && d.validacion) || { errores: [], avisos: [] };
   if (!v.errores.length && !v.avisos.length) return '';
-  const linea = (t, clase) => `<div class="${clase}">${esc(t)}</div>`;
   return `<div class="missing-banner" style="margin-bottom:10px">
-    ${v.errores.length ? `<strong><i class="ti ti-alert-triangle"></i> Hay que corregir antes de firmar</strong>${v.errores.map((e) => linea('• ' + e.texto, '')).join('')}` : ''}
-    ${v.avisos.length ? `<strong style="display:block;margin-top:${v.errores.length ? '8px' : '0'}"><i class="ti ti-info-circle"></i> Advertencias (no impiden firmar)</strong>${v.avisos.map((a) => linea((a.destacar ? '⚠ ' : '• ') + a.texto, '')).join('')}` : ''}
+    ${v.errores.length ? `<strong><i class="ti ti-alert-triangle"></i> Hay que corregir antes de firmar</strong>${v.errores.map((e) => `<div>• ${esc(e.texto)}</div>`).join('')}` : ''}
+    ${v.avisos.length ? `<strong style="display:block;margin-top:${v.errores.length ? '8px' : '0'}"><i class="ti ti-info-circle"></i> Advertencias (no impiden firmar)</strong>${v.avisos.map((a) => `<div>${a.destacar ? '⚠ ' : '• '}${esc(a.texto)}</div>`).join('')}` : ''}
   </div>`;
 }
+
+// Superficie aproximada del polígono (área esférica simplificada).
 function areaHa(pts) {
   if (!pts || pts.length < 3) return 0;
   const R = 6378137;
@@ -210,7 +321,7 @@ function areaHa(pts) {
 }
 
 module.exports = {
-  escH, esc, setEditable, puedeEditar, rutaDe,
-  renderCampo, chip, tablaFija, tablaDinamica, widgetArchivo, widgetContorno,
+  escH, esc, ac, despachador, setEditable, puedeEditar, rutaDe,
+  renderCampo, chip, tablaFija, tablaDinamica, repetidor, widgetArchivo, widgetContorno,
   agruparEnFilas, panelAvisos, areaHa
 };

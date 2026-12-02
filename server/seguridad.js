@@ -9,27 +9,42 @@ function huella(contenido) {
   return crypto.createHash('sha256').update(contenido).digest('hex');
 }
 
-// 2) Cabeceras de seguridad. CSP propia: la app no usa eval y solo trae el
-//    tipo de letra y los iconos desde los CDN declarados.
+// 2) Cabeceras de seguridad.
+//
+//    script-src 'self' y script-src-attr 'none': no se ejecuta NADA de
+//    JavaScript escrito dentro del HTML, ni en etiquetas <script> sueltas ni
+//    en atributos onclick/oninput. Toda la pantalla pasa por un despachador
+//    de eventos (ver form/render.js). Es la segunda defensa contra XSS,
+//    arriba del escapado que hace escH().
+const DIRECTIVAS = {
+  defaultSrc: ["'self'"],
+  scriptSrc: ["'self'"],
+  scriptSrcAttr: ["'none'"],
+  styleSrc: ["'self'", "'unsafe-inline'", 'https://cdnjs.cloudflare.com', 'https://fonts.googleapis.com'],
+  fontSrc: ["'self'", 'https://cdnjs.cloudflare.com', 'https://fonts.gstatic.com', 'data:'],
+  imgSrc: ["'self'", 'data:', 'blob:', 'https://res.cloudinary.com'],
+  connectSrc: ["'self'"],
+  objectSrc: ["'none'"],
+  frameAncestors: ["'none'"],
+  baseUri: ["'self'"],
+  formAction: ["'self'"]
+};
+
 function cabeceras() {
   return helmet({
+    contentSecurityPolicy: { directives: DIRECTIVAS },
+    crossOriginEmbedderPolicy: false
+  });
+}
+
+//    El formulario sin conexión es un archivo ÚNICO: lleva su JavaScript
+//    adentro porque tiene que funcionar en el celular sin servidor. Solo esa
+//    ruta permite <script> en línea; los atributos onclick siguen prohibidos
+//    también ahí.
+function cabecerasOffline() {
+  return helmet({
     contentSecurityPolicy: {
-      directives: {
-        defaultSrc: ["'self'"],
-        scriptSrc: ["'self'", "'unsafe-inline'"],
-        // La pantalla se dibuja con onclick/oninput dentro del HTML (patrón
-        // heredado de la app de riego), que helmet bloquea por defecto. Se
-        // permite acá, pero la defensa real contra XSS es escH(): todo lo que
-        // entra al HTML se escapa. PENDIENTE: pasar a manejadores delegados
-        // (data-accion + un solo listener) y volver a poner 'none'.
-        scriptSrcAttr: ["'unsafe-inline'"],
-        styleSrc: ["'self'", "'unsafe-inline'", 'https://cdnjs.cloudflare.com', 'https://fonts.googleapis.com'],
-        fontSrc: ["'self'", 'https://cdnjs.cloudflare.com', 'https://fonts.gstatic.com', 'data:'],
-        imgSrc: ["'self'", 'data:', 'blob:', 'https://res.cloudinary.com'],
-        connectSrc: ["'self'"],
-        objectSrc: ["'none'"],
-        frameAncestors: ["'none'"]
-      }
+      directives: Object.assign({}, DIRECTIVAS, { scriptSrc: ["'self'", "'unsafe-inline'"] })
     },
     crossOriginEmbedderPolicy: false
   });
@@ -71,4 +86,4 @@ function corsOpciones() {
   };
 }
 
-module.exports = { huella, cabeceras, limiteLogin, limiteFirma, corsOpciones };
+module.exports = { huella, cabeceras, cabecerasOffline, limiteLogin, limiteFirma, corsOpciones };

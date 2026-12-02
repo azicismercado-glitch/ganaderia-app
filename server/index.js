@@ -3,7 +3,7 @@ const path = require('path');
 const express = require('express');
 const cors = require('cors');
 
-const { cabeceras, corsOpciones } = require('./seguridad');
+const { cabeceras, cabecerasOffline, corsOpciones } = require('./seguridad');
 const { bundle } = require('./formBundle');
 const { htmlOffline } = require('./offline');
 
@@ -27,7 +27,7 @@ app.get('/form-bundle.js', (req, res) => {
 
 // El formulario sin conexión se arma en el momento a partir de la misma
 // definición, así nunca queda desincronizado con la app.
-app.get('/offline/diagnostico-offline.html', (req, res) => {
+app.get('/offline/diagnostico-offline.html', cabecerasOffline(), (req, res) => {
   res.type('html').set('Cache-Control', 'no-cache').send(htmlOffline());
 });
 

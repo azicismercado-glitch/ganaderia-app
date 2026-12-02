@@ -2,19 +2,19 @@
 // Pantalla del diagnóstico. No tiene los campos escritos a mano: los dibuja
 // recorriendo la definición que sirve el servidor en /form-bundle.js.
 // Agregar un campo al formulario es tocar SOLO /form/definicion.js.
+//
+// Tampoco hay onclick/oninput dentro del HTML: los controles declaran su
+// acción con data-ac y acá se engancha UN despachador (ver ACCIONES al
+// final). Eso permite que la política de contenido bloquee los manejadores
+// en línea, por donde entra la mayoría de los XSS.
 // ============================================================================
 'use strict';
 
 const { DEF, MOTOR, PARAM, RENDER } = window.FORM;
 const { SOLAPAS } = DEF;
-
-// El dibujo de los campos es compartido con el formulario offline
-// (/form/render.js): acá sólo se decide si se puede editar y qué hacen los
-// manejadores. Escapar SIEMPRE lo que se interpola en HTML.
-const { escH, esc, renderCampo, agruparEnFilas, panelAvisos, areaHa } = RENDER;
+const { escH, esc, ac, renderCampo, agruparEnFilas, panelAvisos } = RENDER;
 
 const STAGES = ['borrador', 'firmado_tecnico', 'firmado_provincia', 'firmado_cfi'];
-const STAGE_LABELS = { borrador: 'Borrador', firmado_tecnico: 'Firmado por técnico', firmado_provincia: 'Firmado por provincia', firmado_cfi: 'Validado por CFI' };
 const STAGE_ROLE = ['tecnico', 'provincia', 'cfi'];
 const SIG_LABELS = { tecnico: 'Técnico de campo', provincia: 'Responsable provincial', cfi: 'Técnico CFI' };
 
@@ -22,7 +22,7 @@ let state = {
   token: localStorage.getItem('token') || null,
   user: JSON.parse(localStorage.getItem('user') || 'null'),
   view: 'home', diags: [], currentId: null, currentDiag: null,
-  activeTab: 'estab', loading: false, loginError: '', cambioClaveError: '',
+  activeTab: 'estab', loginError: '', cambioClaveError: '',
   reauth: null, toastTimer: null
 };
 
@@ -55,7 +55,8 @@ function guardarSesion(token, user) {
   localStorage.setItem('token', token); localStorage.setItem('user', JSON.stringify(user));
 }
 function cerrarSesion() {
-  state.token = null; state.user = null; state.view = 'home'; state.currentDiag = null; state.currentId = null;
+  state.token = null; state.user = null; state.view = 'home';
+  state.currentDiag = null; state.currentId = null;
   localStorage.removeItem('token'); localStorage.removeItem('user');
   render();
 }
@@ -64,6 +65,7 @@ function cerrarSesion() {
 async function render() {
   const login = document.getElementById('loginScreen');
   const app = document.getElementById('mainApp');
+
   if (!state.user) {
     app.style.display = 'none'; login.style.display = 'block';
     login.innerHTML = pantallaLogin();
@@ -94,10 +96,9 @@ function pantallaLogin() {
     <h1>Diagnóstico de Ganadería Sostenible</h1>
     <p class="prog">Bovinos de carne — CFI</p>
     ${state.loginError ? `<div class="login-error">${esc(state.loginError)}</div>` : ''}
-    <div class="field-group"><label>Usuario</label><input type="text" id="loginUser" autocomplete="username"></div>
-    <div class="field-group"><label>Contraseña</label><input type="password" id="loginPass" autocomplete="current-password"
-      onkeydown="if(event.key==='Enter')entrar()"></div>
-    <button class="btn-login" onclick="entrar()">Ingresar</button>
+    <div class="field-group"><label>Usuario</label><input type="text" id="loginUser" autocomplete="username" data-enter="entrar"></div>
+    <div class="field-group"><label>Contraseña</label><input type="password" id="loginPass" autocomplete="current-password" data-enter="entrar"></div>
+    <button class="btn-login"${ac('entrar')}>Ingresar</button>
   </div></div>`;
 }
 async function entrar() {
@@ -119,10 +120,9 @@ function pantallaCambioClave() {
     <div class="field-group"><label>Contraseña actual</label><input type="password" id="claveActual" autocomplete="current-password"></div>
     <div class="field-group"><label>Contraseña nueva</label><input type="password" id="claveNueva" autocomplete="new-password">
       <div class="hint">Al menos 10 caracteres, combinando letras y números.</div></div>
-    <div class="field-group"><label>Repetí la contraseña nueva</label><input type="password" id="claveNueva2" autocomplete="new-password"
-      onkeydown="if(event.key==='Enter')cambiarClave()"></div>
-    <button class="btn-login" onclick="cambiarClave()">Guardar y entrar</button>
-    <button class="btn-ghost" style="margin-top:8px" onclick="cerrarSesion()">Salir</button>
+    <div class="field-group"><label>Repetí la contraseña nueva</label><input type="password" id="claveNueva2" autocomplete="new-password" data-enter="cambiarClave"></div>
+    <button class="btn-login"${ac('cambiarClave')}>Guardar y entrar</button>
+    <button class="btn-ghost" style="margin-top:8px"${ac('cerrarSesion')}>Salir</button>
   </div></div>`;
 }
 async function cambiarClave() {
@@ -140,14 +140,14 @@ async function cambiarClave() {
 
 const badgeUsuario = () => `<div class="user-badge">
   <span><b>${esc(state.user.nombre)}</b> · ${esc(state.user.rolLabel)}</span>
-  <button class="btn-ghost" onclick="cerrarSesion()"><i class="ti ti-logout"></i> Salir</button>
+  <button class="btn-ghost"${ac('cerrarSesion')}><i class="ti ti-logout"></i> Salir</button>
 </div>`;
 
 // --------------------------------------------------------------- home ------
 function pantallaHome() {
   const esTecnico = state.user.role === 'tecnico';
   const filas = state.diags.map((d) => `
-    <div class="diag-card" onclick="abrirDiag(${d.id})">
+    <div class="diag-card"${ac('abrirDiag', { id: d.id })}>
       <div>
         <b>${esc(d.establecimiento || 'Sin nombre')}</b>
         <div class="hint">${esc(d.productor || 's/d')}${d.deptoLocalidad ? ' · ' + esc(d.deptoLocalidad) : ''}${d.provincia ? ', ' + esc(d.provincia) : ''}</div>
@@ -160,7 +160,7 @@ function pantallaHome() {
   return `<div class="content">
     <div class="home-head">
       <h2>Diagnósticos</h2>
-      ${esTecnico ? `<button class="btn-new" onclick="crearDiag()"><i class="ti ti-plus"></i> Nuevo diagnóstico</button>` : ''}
+      ${esTecnico ? `<button class="btn-new"${ac('crearDiag')}><i class="ti ti-plus"></i> Nuevo diagnóstico</button>` : ''}
     </div>
     <div class="diag-list">${filas || '<div class="empty-state">Todavía no hay diagnósticos cargados.</div>'}</div>
   </div>`;
@@ -175,7 +175,7 @@ async function crearDiag() {
 async function abrirDiag(id) {
   try {
     const d = await api('/diagnosticos/' + id);
-    state.currentDiag = d; state.currentId = id; state.view = 'detail'; state.activeTab = 'estab';
+    state.currentDiag = d; state.currentId = Number(id); state.view = 'detail'; state.activeTab = 'estab';
     render();
   } catch (e) { manejarErrorSesion(e); }
 }
@@ -201,38 +201,38 @@ function pantallaDetalle() {
   puedeEditar();
   const vis = solapasVisibles();
   if (!vis.some((s) => s.id === state.activeTab)) state.activeTab = vis[0].id;
+
   const botones = vis.map((s) => {
     const c = d.completeness.secs[s.id];
     const punto = c ? `<span class="meter ${c.state}"></span>` : '';
-    return `<button class="${state.activeTab === s.id ? 'active' : ''}" onclick="irSolapa('${s.id}')">${punto}${esc(s.tituloCorto || s.titulo)}</button>`;
+    return `<button class="${state.activeTab === s.id ? 'active' : ''}"${ac('irSolapa', { tab: s.id })}>${punto}${esc(s.tituloCorto || s.titulo)}</button>`;
   }).join('');
 
   return `<div class="detail-bar">
-      <button class="btn-ghost" onclick="irAHome()"><i class="ti ti-arrow-left"></i> Volver</button>
+      <button class="btn-ghost"${ac('irAHome')}><i class="ti ti-arrow-left"></i> Volver</button>
       <div><b>${esc(d.data.establecimiento || 'Sin nombre')}</b> <span class="badge-pill">${esc(d.stageLabel)}</span></div>
       <div style="display:flex;gap:6px">
-        <button class="btn-ghost" onclick="bajarPDF(${d.id})"><i class="ti ti-file-type-pdf"></i> PDF</button>
+        <button class="btn-ghost"${ac('bajarPDF', { id: d.id })}><i class="ti ti-file-type-pdf"></i> PDF</button>
       </div>
     </div>
-    ${barraAvance(d)}
+    <div class="status-strip">
+      <div class="bar-row"><div class="bar-track"><div class="bar-fill" style="width:${d.completeness.pct}%"></div></div>
+      <span>${d.completeness.pct}% completo</span></div>
+    </div>
     <div class="tabs">${botones}</div>
     <div class="content">${contenidoSolapa(d)}</div>`;
 }
 function irSolapa(id) { state.activeTab = id; render(); }
 
-function barraAvance(d) {
-  return `<div class="status-strip">
-    <div class="bar-row"><div class="bar-track"><div class="bar-fill" style="width:${d.completeness.pct}%"></div></div>
-    <span>${d.completeness.pct}% completo</span></div>
-  </div>`;
-}
-
 function filaNav() {
-  const ids = solapasVisibles().map((s) => s.id);
-  const i = ids.indexOf(state.activeTab);
   const vis = solapasVisibles();
-  const prev = i > 0 ? `<button class="nav-btn" onclick="irSolapa('${ids[i - 1]}')"><i class="ti ti-chevron-left"></i> ${esc(vis[i - 1].tituloCorto || vis[i - 1].titulo)}</button>` : '<span></span>';
-  const next = i < ids.length - 1 ? `<button class="nav-btn primary" onclick="irSolapa('${ids[i + 1]}')">${esc(vis[i + 1].tituloCorto || vis[i + 1].titulo)} <i class="ti ti-chevron-right"></i></button>` : '<span></span>';
+  const i = vis.findIndex((s) => s.id === state.activeTab);
+  const prev = i > 0
+    ? `<button class="nav-btn"${ac('irSolapa', { tab: vis[i - 1].id })}><i class="ti ti-chevron-left"></i> ${esc(vis[i - 1].tituloCorto || vis[i - 1].titulo)}</button>`
+    : '<span></span>';
+  const next = i < vis.length - 1
+    ? `<button class="nav-btn primary"${ac('irSolapa', { tab: vis[i + 1].id })}>${esc(vis[i + 1].tituloCorto || vis[i + 1].titulo)} <i class="ti ti-chevron-right"></i></button>`
+    : '<span></span>';
   return `<div class="nav-row">${prev}${next}</div>`;
 }
 
@@ -246,7 +246,6 @@ function bannerBloqueo() {
   return html;
 }
 
-// --------------------------------------------- contenido de cada solapa ----
 function contenidoSolapa(d) {
   const solapa = SOLAPAS.find((s) => s.id === state.activeTab);
   if (!solapa) return '';
@@ -273,12 +272,7 @@ function contenidoSolapa(d) {
   return bannerBloqueo() + panelAvisos(d) + grupos + filaNav();
 }
 
-// Campos marcados con fila:2 se muestran de a dos por renglón.
-
-
-
-
-// ------------------------------------------------------------ setters ------
+// ------------------------------------------------------------ guardado -----
 let guardarTimer = null;
 function programarGuardado() {
   clearTimeout(guardarTimer);
@@ -288,29 +282,33 @@ async function guardarYa() {
   clearTimeout(guardarTimer);
   if (!puedeEditar()) return;
   try {
-    const r = await api('/diagnosticos/' + state.currentId + '/data', { method: 'PUT', body: JSON.stringify({ data: dat() }) });
-    state.currentDiag = r;
+    state.currentDiag = await api('/diagnosticos/' + state.currentId + '/data', {
+      method: 'PUT', body: JSON.stringify({ data: dat() })
+    });
     showToast('Borrador guardado');
   } catch (e) { manejarErrorSesion(e); }
 }
+const guardarYRedibujar = () => guardarYa().then(render);
+
+// Campos de la raíz
 function setCampo(k, v) { if (!puedeEditar()) return; dat()[k] = v; programarGuardado(); }
-function setCampoYRedibujar(k, v) { if (!puedeEditar()) return; dat()[k] = v; guardarYa().then(render); }
+function setCampoYRedibujar(k, v) { if (!puedeEditar()) return; dat()[k] = v; guardarYRedibujar(); }
 function setChip(k, v) {
   if (!puedeEditar()) return;
-  // Tocar el chip ya elegido lo desmarca.
-  dat()[k] = dat()[k] === v ? '' : v;
-  guardarYa().then(render);
+  dat()[k] = dat()[k] === v ? '' : v;   // tocar el chip elegido lo desmarca
+  guardarYRedibujar();
 }
 function alternar(k, v) {
   if (!puedeEditar()) return;
   // Un diagnóstico viejo puede no tener la clave: sin este resguardo, el
   // click se cortaba en silencio.
   if (!Array.isArray(dat()[k])) dat()[k] = [];
-  const a = dat()[k];
-  const i = a.indexOf(v);
+  const a = dat()[k], i = a.indexOf(v);
   if (i >= 0) a.splice(i, 1); else a.push(v);
-  guardarYa().then(render);
+  guardarYRedibujar();
 }
+
+// Tablas
 function setTablaFija(k, fila, col, valor, unaCol) {
   if (!puedeEditar()) return;
   if (!dat()[k] || typeof dat()[k] !== 'object') dat()[k] = {};
@@ -318,22 +316,34 @@ function setTablaFija(k, fila, col, valor, unaCol) {
   else { if (!dat()[k][fila]) dat()[k][fila] = {}; dat()[k][fila][col] = valor; }
   programarGuardado();
 }
-function agregarFila(k) {
-  if (!puedeEditar()) return;
-  if (!Array.isArray(dat()[k])) dat()[k] = [];
-  dat()[k].push({});
-  guardarYa().then(render);
-}
-function quitarFila(k, i) {
-  if (!puedeEditar()) return;
-  dat()[k].splice(i, 1);
-  guardarYa().then(render);
-}
+function agregarFila(k) { if (!puedeEditar()) return; if (!Array.isArray(dat()[k])) dat()[k] = []; dat()[k].push({}); guardarYRedibujar(); }
+function quitarFila(k, i) { if (!puedeEditar()) return; dat()[k].splice(i, 1); guardarYRedibujar(); }
 function setFila(k, i, col, valor) {
   if (!puedeEditar()) return;
   if (!dat()[k][i]) dat()[k][i] = {};
   dat()[k][i][col] = valor;
   programarGuardado();
+}
+
+// Repetidores (ítems con sus propios campos, p. ej. los sitios de suelo)
+const item = (k, i) => { if (!Array.isArray(dat()[k])) dat()[k] = []; if (!dat()[k][i]) dat()[k][i] = {}; return dat()[k][i]; };
+function agregarItem(k) { if (!puedeEditar()) return; if (!Array.isArray(dat()[k])) dat()[k] = []; dat()[k].push({}); guardarYRedibujar(); }
+function quitarItem(k, i) { if (!puedeEditar()) return; dat()[k].splice(i, 1); guardarYRedibujar(); }
+function setCampoRep(k, i, sk, v) { if (!puedeEditar()) return; item(k, i)[sk] = v; programarGuardado(); }
+function setCampoYRedibujarRep(k, i, sk, v) { if (!puedeEditar()) return; item(k, i)[sk] = v; guardarYRedibujar(); }
+function setChipRep(k, i, sk, v) {
+  if (!puedeEditar()) return;
+  const it = item(k, i);
+  it[sk] = it[sk] === v ? '' : v;
+  guardarYRedibujar();
+}
+function alternarRep(k, i, sk, v) {
+  if (!puedeEditar()) return;
+  const it = item(k, i);
+  if (!Array.isArray(it[sk])) it[sk] = [];
+  const j = it[sk].indexOf(v);
+  if (j >= 0) it[sk].splice(j, 1); else it[sk].push(v);
+  guardarYRedibujar();
 }
 
 // ------------------------------------------------------------ archivos -----
@@ -349,10 +359,8 @@ async function subirArchivo(ruta, input) {
   } catch (e) { manejarErrorSesion(e); input.value = ''; }
 }
 async function quitarArchivo(ruta) {
-  try {
-    await api(`/diagnosticos/${state.currentId}/${ruta}`, { method: 'DELETE' });
-    await recargarDiag();
-  } catch (e) { manejarErrorSesion(e); }
+  try { await api(`/diagnosticos/${state.currentId}/${ruta}`, { method: 'DELETE' }); await recargarDiag(); }
+  catch (e) { manejarErrorSesion(e); }
 }
 async function recargarDiag() {
   try { state.currentDiag = await api('/diagnosticos/' + state.currentId); render(); }
@@ -371,7 +379,11 @@ function gpsActual() {
   });
 }
 async function usarMiUbicacion(k) {
-  try { const p = await gpsActual(); setCampo(k, `${p.lat}, ${p.lng}`); await guardarYa(); render(); }
+  try { const p = await gpsActual(); dat()[k] = `${p.lat}, ${p.lng}`; guardarYRedibujar(); }
+  catch (e) { showToast(e.message, true); }
+}
+async function usarMiUbicacionRep(k, i, sk) {
+  try { const p = await gpsActual(); item(k, i)[sk] = `${p.lat}, ${p.lng}`; guardarYRedibujar(); }
   catch (e) { showToast(e.message, true); }
 }
 async function marcarPunto(k) {
@@ -380,16 +392,14 @@ async function marcarPunto(k) {
     const v = dat()[k] || { archivo: null, puntos: [] };
     v.puntos = (v.puntos || []).concat([p]);
     dat()[k] = v;
-    await guardarYa(); render();
+    guardarYRedibujar();
   } catch (e) { showToast(e.message, true); }
 }
-function deshacerPunto(k) { const v = dat()[k]; v.puntos.pop(); guardarYa().then(render); }
-function borrarContorno(k) { const v = dat()[k]; v.puntos = []; guardarYa().then(render); }
-
-// Superficie aproximada del polígono (fórmula del área esférica simplificada).
-
+function deshacerPunto(k) { if (!puedeEditar()) return; dat()[k].puntos.pop(); guardarYRedibujar(); }
+function borrarContorno(k) { if (!puedeEditar()) return; dat()[k].puntos = []; guardarYRedibujar(); }
 function bajarKml(k) {
   const pts = (dat()[k] || {}).puntos || [];
+  if (pts.length < 3) return;
   const coords = pts.concat([pts[0]]).map((p) => `${p.lng},${p.lat},0`).join(' ');
   const kml = `<?xml version="1.0" encoding="UTF-8"?>
 <kml xmlns="http://www.opengis.net/kml/2.2"><Document><Placemark><name>${esc(dat().establecimiento || 'Establecimiento')}</name>
@@ -407,15 +417,17 @@ function solapaFotos(d) {
   const slots = [0, 1, 2, 3, 4, 5].map((i) => {
     const f = d.fotos.find((x) => x.slot_index === i);
     if (f) {
-      return `<div class="photo-slot">
+      return `<div class="photo-slot filled">
         <img src="${esc(f.url)}" alt="Foto ${i + 1}">
-        <div class="hint">${f.lat != null ? `${f.lat}, ${f.lng}` : 'Sin coordenadas'}</div>
-        ${puedeEditar() ? `<button class="add-row-btn" style="margin:4px 0 0" onclick="borrarFoto(${i})">Quitar</button>` : ''}
+        ${puedeEditar() ? `<button class="photo-remove"${ac('borrarFoto', { i })}>×</button>` : ''}
       </div>`;
     }
-    return `<div class="photo-slot empty">
-      <div class="hint">Foto ${i + 1}</div>
-      <input type="file" accept="image/*" capture="environment" ${puedeEditar() ? '' : 'disabled'} onchange="subirFoto(${i},this)">
+    return `<div class="photo-slot">
+      <label style="display:block;text-align:center;cursor:pointer">
+        <div class="hint">Foto ${i + 1}</div>
+        <input type="file" accept="image/*" capture="environment" style="display:none" ${puedeEditar() ? '' : 'disabled'}${ac('subirFoto', { i })}>
+        <i class="ti ti-camera-plus"></i>
+      </label>
     </div>`;
   }).join('');
   return `<div class="section-card"><div class="section-title"><i class="ti ti-camera"></i> Fotos del establecimiento</div>
@@ -447,7 +459,9 @@ function solapaResumen(d) {
     (s.grupos || []).filter((g) => MOTOR.visible(g, data)).forEach((g) => {
       (g.campos || []).filter((c) => MOTOR.visible(c, data) && c.tipo !== 'nota').forEach((c) => {
         const t = MOTOR.textoDe(c, data);
-        if (MOTOR.has(t)) filas.push(`<div class="resumen-kv"><span>${esc(c.label)}</span><b>${esc(t)}${c.unidad && (c.tipo === 'numero' || c.tipo === 'calculado') ? ' ' + esc(c.unidad) : ''}</b></div>`);
+        if (!MOTOR.has(t)) return;
+        const unidad = c.unidad && (c.tipo === 'numero' || c.tipo === 'calculado') ? ' ' + esc(c.unidad) : '';
+        filas.push(`<div class="resumen-kv"><span>${esc(c.label)}</span><b>${esc(t)}${unidad}</b></div>`);
       });
     });
     if (!filas.length) return '';
@@ -486,12 +500,12 @@ function tarjetaFirma(d, rol, orden, idxActual) {
   } else if (meTocaAhora) {
     cuerpo = `<div>
       <div class="hint">Dibujá tu firma con el dedo o el mouse:</div>
-      <canvas id="canvas-${rol}" width="300" height="110" style="border:1px dashed var(--border);border-radius:8px;touch-action:none;width:100%"></canvas>
-      <button class="add-row-btn" type="button" onclick="limpiarCanvas('${rol}')">Borrar firma</button>
-      ${rol !== 'tecnico' ? `<textarea class="obs-textarea" id="obs-${rol}" placeholder="Observaciones (obligatorias para devolver)"></textarea>` : ''}
+      <canvas id="canvas-${esc(rol)}" width="300" height="110" style="border:1px dashed var(--border);border-radius:8px;touch-action:none;width:100%"></canvas>
+      <button type="button" class="add-row-btn"${ac('limpiarCanvas', { rol })}>Borrar firma</button>
+      ${rol !== 'tecnico' ? `<textarea class="obs-textarea" id="obs-${esc(rol)}" placeholder="Observaciones (obligatorias para devolver)"></textarea>` : ''}
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
-        <button class="btn-primary" ${bloqueado ? 'disabled' : ''} onclick="pedirFirma('${rol}','validar')"><i class="ti ti-signature"></i> Firmar</button>
-        ${rol !== 'tecnico' ? `<button class="btn-reject" onclick="pedirFirma('${rol}','rechazar')"><i class="ti ti-arrow-back-up"></i> Devolver</button>` : ''}
+        <button class="btn btn-primary" ${bloqueado ? 'disabled' : ''}${ac('pedirFirma', { rol, accion: 'validar' })}><i class="ti ti-signature"></i> Firmar</button>
+        ${rol !== 'tecnico' ? `<button class="btn btn-reject"${ac('pedirFirma', { rol, accion: 'rechazar' })}><i class="ti ti-arrow-back-up"></i> Devolver</button>` : ''}
       </div>
       ${bloqueado ? '<div class="hint">Completá lo que falta arriba para poder firmar.</div>' : ''}
     </div>`;
@@ -503,17 +517,22 @@ function tarjetaFirma(d, rol, orden, idxActual) {
 
 function informeCFI(d) {
   if (state.user.role !== 'cfi' || d.docStatus !== 'firmado_provincia') {
-    return d.informeConformidad ? `<div class="section-card"><div class="section-title"><i class="ti ti-file-certificate"></i> Conformidad Técnica</div>
-      <div class="final-doc">${esc(d.informeConformidad)}</div></div>` : '';
+    return d.informeConformidad
+      ? `<div class="section-card"><div class="section-title"><i class="ti ti-file-certificate"></i> Conformidad Técnica</div>
+          <div class="final-doc">${esc(d.informeConformidad)}</div></div>`
+      : '';
   }
   return `<div class="section-card"><div class="section-title"><i class="ti ti-file-certificate"></i> Conformidad Técnica</div>
-    <button class="generar-btn" onclick="generarInforme()"><i class="ti ti-wand"></i> Generar borrador automático</button>
-    <textarea class="informe-textarea" id="informeTexto" oninput="guardarInforme(this.value)">${esc(d.informeConformidad)}</textarea>
+    <button class="generar-btn"${ac('generarInforme')}><i class="ti ti-wand"></i> Generar borrador automático</button>
+    <textarea class="informe-textarea" id="informeTexto"${ac('guardarInforme')}>${esc(d.informeConformidad)}</textarea>
   </div>`;
 }
 async function generarInforme() {
-  try { const r = await api(`/diagnosticos/${state.currentId}/informe/generar`, { method: 'POST' }); state.currentDiag.informeConformidad = r.informeConformidad; render(); }
-  catch (e) { manejarErrorSesion(e); }
+  try {
+    const r = await api(`/diagnosticos/${state.currentId}/informe/generar`, { method: 'POST' });
+    state.currentDiag.informeConformidad = r.informeConformidad;
+    render();
+  } catch (e) { manejarErrorSesion(e); }
 }
 let informeTimer = null;
 function guardarInforme(texto) {
@@ -575,27 +594,28 @@ function overlayReauth() {
     <h3>${r.accion === 'validar' ? 'Confirmá tu identidad para firmar' : 'Confirmá tu identidad para devolver'}</h3>
     <p class="hint">Volvé a escribir tu contraseña. Queda registrado en el historial del diagnóstico.</p>
     ${r.error ? `<div class="login-error">${esc(r.error)}</div>` : ''}
-    <input type="password" id="reauthPass" autocomplete="current-password" onkeydown="if(event.key==='Enter')confirmarFirma()">
+    <input type="password" id="reauthPass" autocomplete="current-password" data-enter="confirmarFirma">
     <div class="reauth-actions">
-      <button class="btn-ghost" onclick="cancelarReauth()">Cancelar</button>
-      <button class="btn-primary" onclick="confirmarFirma()">Confirmar</button>
+      <button class="btn btn-ghost"${ac('cancelarReauth')}>Cancelar</button>
+      <button class="btn btn-primary"${ac('confirmarFirma')}>Confirmar</button>
     </div>
   </div></div>`;
 }
 async function confirmarFirma() {
   const r = state.reauth;
+  if (!r) return;
   const password = document.getElementById('reauthPass').value;
   let geo = 'Sin geolocalización';
   try { const p = await gpsActual(); geo = `${p.lat}, ${p.lng}`; } catch (e) { /* firmar sin GPS es válido */ }
   try {
-    const d = await api(`/diagnosticos/${state.currentId}/firmar`, {
+    state.currentDiag = await api(`/diagnosticos/${state.currentId}/firmar`, {
       method: 'POST',
       body: JSON.stringify({ action: r.accion, password, observaciones: r.observaciones, signatureImage: r.imagen, geo })
     });
-    state.currentDiag = d; state.reauth = null;
+    state.reauth = null;
     showToast(r.accion === 'validar' ? 'Diagnóstico firmado' : 'Diagnóstico devuelto');
   } catch (e) {
-    if (e.status === 401 && /contraseña/i.test(e.message)) { state.reauth.error = e.message; }
+    if (e.status === 401 && /contraseña/i.test(e.message)) state.reauth.error = e.message;
     else if (e.faltan) { state.reauth = null; showToast('Faltan datos: ' + e.faltan.join(', '), true); }
     else { state.reauth = null; manejarErrorSesion(e); }
   }
@@ -618,9 +638,8 @@ async function bajarPDF(id) {
   try {
     const res = await fetch(`/api/diagnosticos/${id}/pdf`, { headers: { Authorization: 'Bearer ' + state.token } });
     if (!res.ok) throw new Error('No se pudo generar el PDF');
-    const blob = await res.blob();
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
+    a.href = URL.createObjectURL(await res.blob());
     a.download = `diagnostico-ganaderia-${id}.pdf`;
     a.click();
     URL.revokeObjectURL(a.href);
@@ -635,13 +654,51 @@ function showToast(msg, esError) {
   state.toastTimer = setTimeout(() => { t.className = ''; }, esError ? 4500 : 1800);
 }
 
-// Exponer al HTML (los onclick del markup).
-Object.assign(window, {
-  entrar, cambiarClave, cerrarSesion, crearDiag, abrirDiag, irAHome, irSolapa,
-  setCampo, setCampoYRedibujar, setChip, alternar, setTablaFija, agregarFila, quitarFila, setFila,
-  subirArchivo, quitarArchivo, usarMiUbicacion, marcarPunto, deshacerPunto, borrarContorno, bajarKml,
-  subirFoto, borrarFoto, pedirFirma, cancelarReauth, confirmarFirma, limpiarCanvas,
-  generarInforme, guardarInforme, bajarPDF
-});
+// ============================================================================
+// ACCIONES — qué hace cada data-ac. Un solo escuchador por tipo de evento.
+// ============================================================================
+const num = (x) => Number(x);
+const ACCIONES = {
+  click: {
+    entrar, cambiarClave, cerrarSesion, crearDiag, irAHome, cancelarReauth, confirmarFirma, generarInforme,
+    abrirDiag: (p) => abrirDiag(num(p.id)),
+    irSolapa: (p) => irSolapa(p.tab),
+    bajarPDF: (p) => bajarPDF(num(p.id)),
+    setChip: (p) => setChip(p.k, p.v),
+    alternar: (p) => alternar(p.k, p.v),
+    setChipRep: (p) => setChipRep(p.k, num(p.i), p.sk, p.v),
+    alternarRep: (p) => alternarRep(p.k, num(p.i), p.sk, p.v),
+    agregarFila: (p) => agregarFila(p.k),
+    quitarFila: (p) => quitarFila(p.k, num(p.i)),
+    agregarItem: (p) => agregarItem(p.k),
+    quitarItem: (p) => quitarItem(p.k, num(p.i)),
+    quitarArchivo: (p) => quitarArchivo(p.ruta),
+    usarMiUbicacion: (p) => usarMiUbicacion(p.k),
+    usarMiUbicacionRep: (p) => usarMiUbicacionRep(p.k, num(p.i), p.sk),
+    marcarPunto: (p) => marcarPunto(p.k),
+    deshacerPunto: (p) => deshacerPunto(p.k),
+    borrarContorno: (p) => borrarContorno(p.k),
+    bajarKml: (p) => bajarKml(p.k),
+    borrarFoto: (p) => borrarFoto(num(p.i)),
+    limpiarCanvas: (p) => limpiarCanvas(p.rol),
+    pedirFirma: (p) => pedirFirma(p.rol, p.accion)
+  },
+  input: {
+    setCampo: (p, el) => setCampo(p.k, el.value),
+    setCampoRep: (p, el) => setCampoRep(p.k, num(p.i), p.sk, el.value),
+    setTablaFija: (p, el) => setTablaFija(p.k, p.f, p.c, el.value, p.una === '1'),
+    setFila: (p, el) => setFila(p.k, num(p.i), p.c, el.value),
+    guardarInforme: (p, el) => guardarInforme(el.value)
+  },
+  change: {
+    setCampoYRedibujar: (p, el) => setCampoYRedibujar(p.k, el.value),
+    setCampoYRedibujarRep: (p, el) => setCampoYRedibujarRep(p.k, num(p.i), p.sk, el.value),
+    setFila: (p, el) => setFila(p.k, num(p.i), p.c, el.value),
+    subirArchivo: (p, el) => subirArchivo(p.ruta, el),
+    subirFoto: (p, el) => subirFoto(num(p.i), el)
+  },
+  enter: { entrar, cambiarClave, confirmarFirma }
+};
+RENDER.despachador(document, ACCIONES);
 
 render();

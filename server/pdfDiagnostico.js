@@ -157,7 +157,22 @@ function generarDiagnosticoPDF({ data, docStatus, signatures, visitas, validacio
             if (!has(valor)) continue;
             if (tituloGrupo) { s.sub(tituloGrupo); tituloGrupo = null; }
 
-            if (campo.tipo === 'tablaDinamica') {
+            if (campo.tipo === 'repetidor') {
+              // Un bloque por ítem (p. ej. cada sitio de observación), con
+              // sus propios campos. Sale de la misma definición.
+              arr(valor).forEach((it, idx) => {
+                const nombre = it[campo.campoTitulo || 'nombre'] || `${campo.etiquetaItem || 'Ítem'} ${idx + 1}`;
+                s.sub(`${campo.label} — ${nombre}`);
+                for (const sub of campo.campos || []) {
+                  if (sub.tipo === 'nota') continue;
+                  if (typeof sub.cuando === 'function' && !sub.cuando(d, it)) continue;
+                  const sv = it[sub.k];
+                  if (!has(sv)) continue;
+                  const texto = Array.isArray(sv) ? sv.join(', ') : String(sv);
+                  s.kv(sub.label, texto, sub.tipo === 'numero' ? sub.unidad : '');
+                }
+              });
+            } else if (campo.tipo === 'tablaDinamica') {
               const cols = campo.columnas || [];
               s.rows(cols.map((c) => c.label), arr(valor).filter((f) => has(f)).map((f) => cols.map((c) => f[c.k])));
             } else if (campo.tipo === 'tablaFija') {

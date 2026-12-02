@@ -108,6 +108,22 @@ function validar(data, fotosCount) {
   const d = normalizar({ ...data });
   const faltan = [];
   recorrerCampos(d, (campo, grupo, solapa) => {
+    if (campo.tipo === 'repetidor') {
+      if (campo.firma && !campoCompleto(campo, d)) {
+        faltan.push(`${campo.label} (solapa ${solapa.titulo})`);
+        return;
+      }
+      // Cada ítem cargado tiene que tener completos SUS campos obligatorios.
+      (d[campo.k] || []).forEach((item, i) => {
+        const nombre = item[campo.campoTitulo || 'nombre'] || `${campo.etiquetaItem || 'ítem'} ${i + 1}`;
+        for (const sub of campo.campos || []) {
+          if (!sub.firma) continue;
+          if (typeof sub.cuando === 'function' && !sub.cuando(d, item)) continue;
+          if (!has(item[sub.k])) faltan.push(`${sub.label} de "${nombre}" (solapa ${solapa.titulo})`);
+        }
+      });
+      return;
+    }
     if (!campo.firma) return;
     if (!campoCompleto(campo, d)) faltan.push(`${campo.label} (solapa ${solapa.titulo})`);
   });
@@ -182,6 +198,10 @@ function textoDe(campo, d) {
       return partes.join(' · ');
     }
     case 'archivo': return v.originalName || 'archivo adjunto';
+    case 'repetidor': {
+      const nombres = v.map((it, i) => it[campo.campoTitulo || 'nombre'] || `${campo.etiquetaItem || 'ítem'} ${i + 1}`);
+      return `${v.length} ${campo.etiquetaItem || 'ítem'}${v.length > 1 ? 's' : ''}: ${nombres.join(', ')}`;
+    }
     default: return String(v);
   }
 }

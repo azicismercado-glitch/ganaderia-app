@@ -286,3 +286,8 @@ details.informe-final pre{white-space:pre-wrap; font-family:var(--serif); font-s
 #toast{position:fixed; left:50%; bottom:18px; transform:translateX(-50%) translateY(140%); background:#111733; color:#fff; padding:9px 16px; border-radius:999px; font-size:12.5px; transition:transform .25s; z-index:60;}
 #toast.show{transform:translateX(-50%) translateY(0);}
 #toast.error{background:#9B1C1C;}
+
+/* Repetidor: una tarjeta por ítem (p. ej. cada sitio de observación de suelo). */
+.rep-item{border:1px solid var(--border); border-radius:10px; padding:10px 12px; margin:8px 0; background:var(--paper);}
+.rep-head{display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px; font-size:13px;}
+.rep-item .field-group{margin-bottom:8px;}

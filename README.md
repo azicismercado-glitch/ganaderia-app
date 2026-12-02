@@ -33,7 +33,7 @@ form/definicion.js  ──┬──>  la pantalla de la app      (public/app.js)
 | `form/definicion.js` | Las solapas y los campos. Lo que se toca para cambiar el formulario. |
 | `form/parametros.js` | Tablas y umbrales técnicos (EV, carga por ecorregión, calidad de agua, nomenclador, MBGI). Todo lo que define el área técnica. |
 | `form/motor.js` | Lee la definición: datos vacíos, visibilidad, validación, avance. |
-| `form/render.js` | Dibuja los campos. Lo comparten la app y el formulario sin conexión. |
+| `form/render.js` | Dibuja los campos y despacha los eventos. Lo comparten la app y el formulario sin conexión. |
 
 El navegador recibe esos cuatro archivos en `/form-bundle.js`, así que la
 pantalla y el servidor validan con el **mismo código**.
@@ -108,11 +108,18 @@ Pendientes que quedaron abiertos en la app de riego y están resueltos acá:
 | Sin cabeceras de seguridad | `helmet` con política de contenido propia |
 | CORS abierto | Solo el propio dominio y lo que se declare en `ORIGENES_PERMITIDOS` |
 | `xlsx` con vulnerabilidades conocidas | `exceljs` (y `nodemailer` actualizado) — `npm audit`: 0 vulnerabilidades |
+| `onclick` dentro del HTML | Manejadores delegados: `script-src 'self'` y `script-src-attr 'none'` |
 
-**Pendiente:** la pantalla usa `onclick`/`oninput` dentro del HTML, así que la
-política de contenido tiene que permitir `script-src-attr 'unsafe-inline'`. La
-defensa real contra XSS es `escH()`, que escapa todo lo que entra al HTML. Para
-cerrarlo del todo hay que pasar a manejadores delegados.
+No se ejecuta **nada** de JavaScript escrito dentro del HTML: ni etiquetas
+`<script>` sueltas ni atributos `onclick`. Cada control declara su acción con
+`data-ac` y un único despachador por tipo de evento la resuelve
+(`form/render.js`). Sumado al escapado de `escH()`, son dos defensas
+independientes contra XSS.
+
+El formulario sin conexión es la única excepción: como tiene que funcionar en
+el celular sin servidor, lleva su JavaScript adentro. Esa ruta, y solo esa,
+sirve `script-src 'unsafe-inline'`; los atributos `onclick` siguen prohibidos
+también ahí.
 
 ## Formulario sin conexión
 
@@ -122,10 +129,29 @@ desde la misma definición, así que **nunca queda desincronizado** con la app.
 Guarda en el navegador, exporta un `.json` y permite retomar con "Abrir
 archivo"; después se importa en la app.
 
+## Solapas
+
+| # | Solapa | Estado |
+|---|---|---|
+| 1 | Establecimiento | Lista |
+| 2 | Rodeo y sistema productivo | Lista |
+| 3 | Forrajes y manejo del pastoreo | Lista |
+| 4 | Agua para el ganado | Lista |
+| 5 | Suelo y vegetación (+ módulo regenerativo EOV) | Lista |
+| 6 | Monte nativo y biodiversidad (si hay monte) | Lista |
+| 7 | Bienestar animal y sanidad | Lista |
+| 8 | Ambiente, residuos y energía | Lista |
+| 9 | Personas y gestión | Lista |
+| 10 | Propuesta de mejora | Falta |
+| 11 | Impacto | Falta |
+| 12 | Seguimiento | Falta |
+| 13 | Fotos, Resumen, Firmas e Historial | Lista |
+
 ## Lo que todavía falta
 
-- Solapas 5 a 13 (suelo y vegetación, monte nativo, bienestar, ambiente,
-  personas, propuesta, impacto, seguimiento).
+- Solapas 10 a 12 (propuesta, impacto, seguimiento) y el nomenclador en pantalla.
+- Una foto por sitio de observación (panorámica y cercana a 45°, como pide el
+  protocolo EOV). Por ahora las fotos van todas juntas en la solapa Fotos.
 - Planilla Excel de carga.
 - Panel del CFI y rutas de administración.
 - Importación del `.json` cargado sin conexión.

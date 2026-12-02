@@ -27,11 +27,24 @@ const TIPOS_VEGETACION = [
   'Pasturas implantadas', 'Verdeos', 'Agricultura', 'Improductivo'
 ];
 
+const GRADO_EROSION = ['No se observa', 'Leve', 'Moderada', 'Severa'];
+const ESCALA_5 = ['1 — muy pobre', '2 — pobre', '3 — regular', '4 — bueno', '5 — muy bueno'];
+const CATEGORIAS_OTBN = ['Rojo (I) — alto valor de conservación', 'Amarillo (II) — uso sostenible', 'Verde (III) — transformable', 'No sabe'];
+const TEXTURAS_SUELO = [
+  'Arenoso', 'Areno francoso', 'Franco arenoso', 'Franco', 'Franco limoso', 'Limoso',
+  'Franco arcillo arenoso', 'Franco arcilloso', 'Franco arcillo limoso',
+  'Arcillo arenoso', 'Arcillo limoso', 'Arcilloso'
+];
+
 const n = (v) => (String(v ?? '').trim() === '' ? 0 : Number(v) || 0);
 // "Hace cría" habilita las preguntas de servicio, preñez y destete.
 const haceCria = (d) => (d.actividad || []).some((a) => a === 'Cría' || a === 'Ciclo completo');
 const pastoreoRotativo = (d) => ['Rotativo', 'Rotativo intensivo (PRV)', 'Pastoreo planificado / manejo holístico'].includes(d.sistemaPastoreo);
 const tieneFuenteNatural = (d) => (d.fuentesAgua || []).some((f) => ['Río o arroyo', 'Laguna'].includes(f));
+// El módulo regenerativo (EOV) se activa desde la solapa Establecimiento y
+// agrega los indicadores del protocolo a cada sitio de observación.
+const esRegenerativo = (d) => d.regenerativo === 'Sí';
+const tieneAnalisisSuelo = (d) => d.analisisSuelo === 'Posee';
 
 // --- Cálculos derivados ----------------------------------------------------
 function evTotales(d) {
@@ -45,6 +58,19 @@ function cargaAnimal(d) {
   const ha = n(d.superficieGanadera);
   return ev && ha ? (ev / ha).toFixed(2) : '';
 }
+// Porcentaje del proyecto que queda como reserva sin ganado (referencia MBGI: 10 %).
+function pctReserva(d) {
+  const total = n(d.superficieTotal);
+  const res = n(d.areaReserva);
+  return total && res ? ((res / total) * 100).toFixed(1) : '';
+}
+// Porcentaje del área amarilla ocupada por banco forrajero (referencia: hasta 10 %).
+function pctBancoForrajero(d) {
+  const amarillo = n((d.otbn || {})['Amarillo (II) — uso sostenible']);
+  const banco = n(d.bancoForrajeroHa);
+  return amarillo && banco ? ((banco / amarillo) * 100).toFixed(1) : '';
+}
+
 function cabezasTotales(d) {
   const filas = d.existencias || {};
   return CATEGORIAS_RODEO.reduce((s, c) => s + n(filas[c]), 0);
@@ -251,13 +277,262 @@ const SOLAPAS = [
     ]
   },
 
-  // --------------------------------------------------- 5 a 13 (próxima tanda)
-  { id: 'suelo', titulo: 'Suelo y vegetación', tituloCorto: 'Suelo', icono: 'ti-mountain', pendiente: true },
-  { id: 'monte', titulo: 'Monte nativo y biodiversidad', tituloCorto: 'Monte', icono: 'ti-trees', pendiente: true,
-    cuando: (d) => d.monteNativo === 'Sí' },
-  { id: 'bienestar', titulo: 'Bienestar animal y sanidad', tituloCorto: 'Bienestar', icono: 'ti-heart', pendiente: true },
-  { id: 'ambiente', titulo: 'Ambiente, residuos y energía', tituloCorto: 'Ambiente', icono: 'ti-recycle', pendiente: true },
-  { id: 'personas', titulo: 'Personas y gestión', tituloCorto: 'Personas', icono: 'ti-users', pendiente: true },
+  // ---------------------------------------------------------------- 5 -------
+  {
+    id: 'suelo', titulo: 'Suelo y vegetación', tituloCorto: 'Suelo', icono: 'ti-mountain',
+    grupos: [
+      {
+        titulo: 'Sitios de observación',
+        campos: [
+          { k: 'sitios', label: 'Sitios observados', tipo: 'repetidor', firma: true,
+            etiquetaItem: 'sitio', campoTitulo: 'nombre',
+            hint: 'Un sitio por ambiente o potrero tipo. Hay que cargar al menos uno, con el nombre y el suelo desnudo.',
+            campos: [
+              { k: 'nombre', label: 'Nombre del sitio', tipo: 'texto', firma: true },
+              { k: 'ambiente', label: 'Ambiente', tipo: 'texto', fila: 2 },
+              { k: 'coordenadas', label: 'Coordenadas', tipo: 'coordenadas' },
+
+              { k: 'sueloDesnudo', label: 'Suelo desnudo', tipo: 'lista', firma: true,
+                opciones: ['< 10 %', '10-30 %', '30-60 %', '> 60 %'] },
+              { k: 'mantillo', label: 'Mantillo', tipo: 'lista',
+                opciones: ['Abundante e incorporándose', 'Escaso', 'Ausente'] },
+              { k: 'encostramiento', label: 'Encostramiento', tipo: 'lista', opciones: ['No', 'Leve', 'Marcado'] },
+              { k: 'erosionHidrica', label: 'Erosión hídrica', tipo: 'lista', opciones: GRADO_EROSION },
+              { k: 'erosionEolica', label: 'Erosión eólica', tipo: 'lista', opciones: GRADO_EROSION },
+              { k: 'descomposicionBostas', label: 'Descomposición de bostas', tipo: 'lista',
+                opciones: ['Rápida (bostas incorporadas)', 'Lenta', 'No se degradan'] },
+              { k: 'gruposFuncionales', label: 'Grupos funcionales presentes', tipo: 'multi',
+                opciones: ['Gramíneas perennes estivales', 'Gramíneas perennes invernales',
+                  'Leguminosas y hierbas', 'Arbustivas', 'Árboles'] },
+
+              // --- módulo regenerativo (EOV): sólo si el establecimiento lo pidió ---
+              { k: 'notaEov', tipo: 'nota', cuando: esRegenerativo,
+                label: 'Monitoreo EOV de corto plazo. La escala oficial de Savory / Ovis 21 no está disponible: por ahora se valora de 1 a 5 (a confirmar con el área técnica).' },
+              { k: 'eovCanopeo', label: 'Cobertura viva (canopeo)', tipo: 'lista', opciones: ESCALA_5, cuando: esRegenerativo, fila: 2 },
+              { k: 'eovOrganismos', label: 'Organismos vivos y microfauna', tipo: 'lista', opciones: ESCALA_5, cuando: esRegenerativo, fila: 2 },
+              { k: 'eovGramEstivales', label: 'Vigor de gramíneas perennes estivales', tipo: 'lista', opciones: ESCALA_5, cuando: esRegenerativo, fila: 2 },
+              { k: 'eovGramInvernales', label: 'Vigor de gramíneas perennes invernales', tipo: 'lista', opciones: ESCALA_5, cuando: esRegenerativo, fila: 2 },
+              { k: 'eovReproduccion', label: 'Reproducción de gramíneas perennes', tipo: 'lista', opciones: ESCALA_5, cuando: esRegenerativo, fila: 2 },
+              { k: 'eovLeguminosas', label: 'Leguminosas y hierbas', tipo: 'lista', opciones: ESCALA_5, cuando: esRegenerativo, fila: 2 },
+              { k: 'eovLenosas', label: 'Árboles y arbustos', tipo: 'lista', opciones: ESCALA_5, cuando: esRegenerativo, fila: 2 },
+              { k: 'eovDeseables', label: 'Especies contextualmente deseables', tipo: 'lista', opciones: ESCALA_5, cuando: esRegenerativo, fila: 2 },
+              { k: 'eovIndeseables', label: 'Especies contextualmente indeseables', tipo: 'lista', opciones: ESCALA_5, cuando: esRegenerativo, fila: 2 },
+              { k: 'eovIncorporacionMantillo', label: 'Incorporación de mantillo', tipo: 'lista', opciones: ESCALA_5, cuando: esRegenerativo, fila: 2 },
+
+              { k: 'notaCiclos', tipo: 'nota', cuando: esRegenerativo,
+                label: 'Funcionamiento del paisaje por ciclo ecosistémico.' },
+              { k: 'cicloAgua', label: 'Ciclo del agua', tipo: 'lista', opciones: ESCALA_5, cuando: esRegenerativo, fila: 2 },
+              { k: 'cicloMinerales', label: 'Ciclo de minerales', tipo: 'lista', opciones: ESCALA_5, cuando: esRegenerativo, fila: 2 },
+              { k: 'cicloEnergia', label: 'Flujo de energía', tipo: 'lista', opciones: ESCALA_5, cuando: esRegenerativo, fila: 2 },
+              { k: 'cicloComunidades', label: 'Dinámica de comunidades', tipo: 'lista', opciones: ESCALA_5, cuando: esRegenerativo, fila: 2 },
+
+              { k: 'esLargoPlazo', label: '¿Es un sitio fijo de largo plazo?', tipo: 'sino', cuando: esRegenerativo,
+                hint: 'Los sitios de largo plazo se vuelven a medir cada 5 años, siempre en el mismo punto GPS.' },
+              { k: 'infiltracion', label: 'Tasa de infiltración', tipo: 'numero', unidad: 'mm/h', fila: 2,
+                cuando: (d, it) => esRegenerativo(d) && it && it.esLargoPlazo === 'Sí' },
+              { k: 'carbonoSueloSitio', label: 'Carbono del suelo', tipo: 'numero', unidad: '%', fila: 2,
+                cuando: (d, it) => esRegenerativo(d) && it && it.esLargoPlazo === 'Sí' },
+              { k: 'biodiversidad', label: 'Índice de biodiversidad', tipo: 'texto',
+                cuando: (d, it) => esRegenerativo(d) && it && it.esLargoPlazo === 'Sí' },
+
+              { k: 'obsSitio', label: 'Observaciones del sitio', tipo: 'textoLargo' }
+            ] },
+          { k: 'notaFotosSitio', tipo: 'nota',
+            label: 'Las fotos panorámica y cercana a 45° de cada sitio se cargan por ahora en la solapa Fotos. Pendiente: una foto por sitio.' }
+        ]
+      },
+      {
+        titulo: 'Vegetación del establecimiento',
+        campos: [
+          { k: 'especiesIndeseables', label: 'Especies indeseables o invasoras', tipo: 'texto' },
+          { k: 'arbustizacion', label: 'Arbustización (fachinal)', tipo: 'lista', opciones: ['Sin arbustización', 'Moderada', 'Severa'] }
+        ]
+      },
+      {
+        titulo: 'Análisis de suelo',
+        campos: [
+          { k: 'analisisSuelo', label: '¿Tiene análisis de suelo?', tipo: 'lista', opciones: ['Posee', 'No posee'] },
+          { k: 'anioAnalisisSuelo', label: 'Año del análisis', tipo: 'numero', fila: 2, cuando: tieneAnalisisSuelo },
+          { k: 'materiaOrganica', label: 'Materia orgánica', tipo: 'numero', unidad: '%', fila: 2, cuando: tieneAnalisisSuelo },
+          { k: 'carbonoOrganico', label: 'Carbono orgánico', tipo: 'numero', unidad: '%', fila: 2, cuando: tieneAnalisisSuelo },
+          { k: 'fosforo', label: 'Fósforo', tipo: 'numero', unidad: 'ppm', fila: 2, cuando: tieneAnalisisSuelo },
+          { k: 'phSuelo', label: 'pH', tipo: 'numero', fila: 2, cuando: tieneAnalisisSuelo },
+          { k: 'conductividadElectrica', label: 'Conductividad eléctrica', tipo: 'numero', unidad: 'dS/m', fila: 2, cuando: tieneAnalisisSuelo },
+          { k: 'analisisSueloArchivo', label: 'Archivo del análisis', tipo: 'archivo', acepta: 'imagen-pdf', cuando: tieneAnalisisSuelo },
+          { k: 'textura', label: 'Textura del suelo', tipo: 'lista', opciones: TEXTURAS_SUELO,
+            hint: 'Si no hay análisis, estimala a campo.' }
+        ]
+      }
+    ]
+  },
+
+  // ---------------------------------------------------------------- 6 -------
+  {
+    id: 'monte', titulo: 'Monte nativo y biodiversidad', tituloCorto: 'Monte', icono: 'ti-trees',
+    cuando: (d) => d.monteNativo === 'Sí',
+    grupos: [
+      {
+        titulo: 'Ordenamiento y plan de manejo',
+        campos: [
+          { k: 'otbn', label: 'Categorías del OTBN en el predio', tipo: 'tablaFija', firma: true,
+            filas: CATEGORIAS_OTBN, columnas: [{ k: 'ha', label: 'Hectáreas', tipo: 'numero', unidad: 'ha' }], totalizar: true,
+            hint: 'Ley 26.331. Rojo (I): sin transformación. Amarillo (II): uso sostenible, admite silvopastoril. Verde (III): puede transformarse.' },
+          { k: 'planManejo', label: '¿Tiene plan de manejo aprobado (Ley 26.331 / MBGI)?', tipo: 'lista', firma: true,
+            opciones: ['Aprobado', 'En trámite', 'No tiene'] },
+          { k: 'supSilvopastoril', label: 'Superficie bajo uso silvopastoril', tipo: 'numero', unidad: 'ha', fila: 2 },
+          { k: 'coberturaCopas', label: 'Cobertura de copas estimada', tipo: 'numero', unidad: '%', fila: 2,
+            hint: 'Referencia chaqueña: mínimo 30 % o 140 árboles/ha (a confirmar).' }
+        ]
+      },
+      {
+        titulo: 'Conservación dentro del predio',
+        campos: [
+          { k: 'regeneracionLenosas', label: 'Regeneración de leñosas (renovales)', tipo: 'lista',
+            opciones: ['Abundante', 'Escasa', 'No se observa'] },
+          { k: 'areaReserva', label: 'Área de reserva sin ganado', tipo: 'numero', unidad: 'ha', fila: 2 },
+          { k: 'pctReserva', label: 'Reserva sobre la superficie total', tipo: 'calculado', calc: pctReserva, unidad: '%', fila: 2,
+            hint: 'Referencia MBGI: 10 % (20 % con pendientes mayores al 7 %).' },
+          { k: 'clausuras', label: '¿Tiene clausuras para recuperación?', tipo: 'sino' },
+          { k: 'clausurasHa', label: 'Superficie de clausuras', tipo: 'numero', unidad: 'ha', cuando: (d) => d.clausuras === 'Sí' },
+          { k: 'bancoForrajeroHa', label: 'Banco forrajero en área amarilla', tipo: 'numero', unidad: 'ha', fila: 2 },
+          { k: 'pctBancoForrajero', label: 'Banco forrajero sobre el área amarilla', tipo: 'calculado', calc: pctBancoForrajero, unidad: '%', fila: 2,
+            hint: 'Referencia MBGI: hasta 10 % del amarillo (a confirmar).' }
+        ]
+      },
+      {
+        titulo: 'Intervenciones y presiones',
+        campos: [
+          { k: 'desmonte5', label: 'Desmonte en los últimos 5 años', tipo: 'lista', firma: true,
+            opciones: ['No', 'Sí, con autorización', 'Sí, sin autorización'] },
+          { k: 'incendios5', label: '¿Hubo incendios en los últimos 5 años?', tipo: 'sino' },
+          { k: 'incendios5Ha', label: 'Superficie afectada por incendios', tipo: 'numero', unidad: 'ha', cuando: (d) => d.incendios5 === 'Sí' },
+          { k: 'aprovechamientoForestal', label: '¿Hace aprovechamiento forestal?', tipo: 'sino' },
+          { k: 'aprovechamientoDetalle', label: 'Detalle del aprovechamiento', tipo: 'texto', cuando: (d) => d.aprovechamientoForestal === 'Sí' }
+        ]
+      },
+      {
+        titulo: 'Fauna',
+        campos: [
+          { k: 'caza', label: 'Caza', tipo: 'lista', opciones: ['Prohibida y controlada', 'Se permite', 'No se controla'],
+            hint: 'El esquema MBGI de Salta prohíbe la caza.' },
+          { k: 'controlPerros', label: '¿Hay control de perros?', tipo: 'sino' },
+          { k: 'faunaSilvestre', label: 'Fauna silvestre observada', tipo: 'textoLargo' },
+          { k: 'corredores', label: '¿Hay corredores o conexión con áreas protegidas?', tipo: 'sino' },
+          { k: 'corredoresDetalle', label: 'Detalle de la conexión', tipo: 'texto', cuando: (d) => d.corredores === 'Sí' }
+        ]
+      }
+    ]
+  },
+
+  // ---------------------------------------------------------------- 7 -------
+  {
+    id: 'bienestar', titulo: 'Bienestar animal y sanidad', tituloCorto: 'Bienestar', icono: 'ti-heart',
+    grupos: [
+      {
+        titulo: 'Sanidad',
+        campos: [
+          { k: 'planSanitario', label: '¿Tiene plan sanitario con veterinario?', tipo: 'sino', firma: true },
+          { k: 'vacunacionSenasa', label: '¿Vacunaciones obligatorias del SENASA al día?', tipo: 'sino', firma: true },
+          { k: 'desparasitacion', label: 'Criterio de desparasitación', tipo: 'lista',
+            opciones: ['Por calendario', 'Por diagnóstico (HPG)', 'No desparasita'] },
+          { k: 'registroAntibioticos', label: '¿Registra el uso de antibióticos y los tiempos de retiro?', tipo: 'sino',
+            hint: 'Uso responsable de fármacos — principio de salud y bienestar animal de la MACS.' },
+          { k: 'causasMortandad', label: 'Principales causas de mortandad', tipo: 'textoLargo' }
+        ]
+      },
+      {
+        titulo: 'Bienestar animal',
+        campos: [
+          { k: 'sombra', label: 'Sombra disponible', tipo: 'lista',
+            opciones: ['Natural suficiente', 'Artificial', 'Insuficiente', 'No hay'] },
+          { k: 'instalacionesManejo', label: 'Instalaciones de manejo (manga, corrales)', tipo: 'lista',
+            opciones: ['Adecuadas', 'Regulares', 'Inadecuadas'] },
+          { k: 'picana', label: 'Uso de picana eléctrica', tipo: 'lista', opciones: ['No se usa', 'Ocasional', 'Habitual'] },
+          { k: 'castracionDescorne', label: 'Castración y descorne', tipo: 'lista',
+            opciones: ['Con analgesia', 'Sin analgesia', 'No se realizan'] },
+          { k: 'personalCapacitadoBienestar', label: '¿El personal está capacitado en bienestar animal?', tipo: 'sino' }
+        ]
+      },
+      {
+        titulo: 'Trazabilidad',
+        campos: [
+          { k: 'trazabilidad', label: 'Identificación y trazabilidad', tipo: 'multi',
+            opciones: ['Caravana oficial', 'DT-e', 'Registros propios'] }
+        ]
+      }
+    ]
+  },
+
+  // ---------------------------------------------------------------- 8 -------
+  {
+    id: 'ambiente', titulo: 'Ambiente, residuos y energía', tituloCorto: 'Ambiente', icono: 'ti-recycle',
+    grupos: [
+      {
+        titulo: 'Residuos y agroquímicos',
+        campos: [
+          { k: 'gestionEnvases', label: 'Gestión de envases de fitosanitarios y veterinarios', tipo: 'lista',
+            opciones: ['Centro de acopio', 'Triple lavado y acopio', 'Quema', 'Entierro', 'No corresponde'] },
+          { k: 'manejoEfluentes', label: 'Manejo de efluentes', tipo: 'lista',
+            opciones: ['Con tratamiento', 'Sin tratamiento', 'No corresponde'],
+            cuando: (d) => (d.actividad || []).includes('Terminación a corral'),
+            hint: 'Los efluentes del engorde a corral son uno de los impactos prediales señalados por el informe del CONICET.' },
+          { k: 'usoAgroquimicos', label: '¿Usa agroquímicos en pasturas?', tipo: 'sino' },
+          { k: 'agroquimicosDetalle', label: 'Detalle del uso', tipo: 'texto', cuando: (d) => d.usoAgroquimicos === 'Sí' }
+        ]
+      },
+      {
+        titulo: 'Energía y huella',
+        campos: [
+          { k: 'energia', label: 'Fuentes de energía', tipo: 'multi',
+            opciones: ['Red eléctrica', 'Solar', 'Generador', 'Ninguna'] },
+          { k: 'calculoHuella', label: '¿Calculó la huella de carbono?', tipo: 'sino' },
+          { k: 'huellaCarbono', label: 'Huella de carbono', tipo: 'numero', unidad: 'kg CO₂eq / kg de carne', fila: 2,
+            cuando: (d) => d.calculoHuella === 'Sí' },
+          { k: 'huellaHerramienta', label: 'Herramienta usada', tipo: 'texto', fila: 2, cuando: (d) => d.calculoHuella === 'Sí' },
+          { k: 'obsAmbientales', label: 'Observaciones ambientales', tipo: 'textoLargo' }
+        ]
+      }
+    ]
+  },
+
+  // ---------------------------------------------------------------- 9 -------
+  {
+    id: 'personas', titulo: 'Personas y gestión', tituloCorto: 'Personas', icono: 'ti-users',
+    grupos: [
+      {
+        titulo: 'Trabajo',
+        campos: [
+          { k: 'trabajadoresPermanentes', label: 'Trabajadores permanentes', tipo: 'numero', unidad: 'personas', fila: 2 },
+          { k: 'trabajadoresTemporarios', label: 'Trabajadores temporarios', tipo: 'numero', unidad: 'personas', fila: 2 },
+          { k: 'trabajadoresRegistrados', label: 'Trabajadores registrados', tipo: 'lista',
+            opciones: ['Todos', 'Algunos', 'Ninguno', 'Solo trabajo familiar'] },
+          { k: 'seguridadHigiene', label: '¿Hay elementos de protección, botiquín y capacitación?', tipo: 'sino' },
+          { k: 'vivienda', label: '¿La vivienda del personal está en condiciones?', tipo: 'sinoNc' }
+        ]
+      },
+      {
+        titulo: 'Gestión y asesoramiento',
+        campos: [
+          { k: 'asesoramiento', label: 'Asesoramiento técnico', tipo: 'lista', opciones: ['Permanente', 'Ocasional', 'No tiene'] },
+          { k: 'gruposProgramas', label: 'Grupos o programas', tipo: 'multi', otro: true,
+            opciones: ['CREA', 'Cambio Rural', 'Ovis 21', 'Cooperativa', 'Otro'] },
+          { k: 'certificaciones', label: 'Certificaciones', tipo: 'multi', otro: true,
+            opciones: ['EOV / Land to Market', 'Orgánica', 'Bienestar animal', 'Otra'] },
+          { k: 'registrosEconomicos', label: '¿Lleva registros económicos?', tipo: 'sino' }
+        ]
+      },
+      {
+        titulo: 'Comunidad',
+        campos: [
+          { k: 'comunidades', label: 'Comunidades o usuarios tradicionales en el predio o linderos', tipo: 'lista',
+            opciones: ['No hay', 'Sí, sin conflicto', 'Sí, con conflicto'],
+            hint: 'Principio de personas y comunidad de la MACS. Relevante sobre todo en Salta.' }
+        ]
+      }
+    ]
+  },
+
+  // ------------------------------------------------- 10 a 12 (próxima tanda)
   { id: 'propuesta', titulo: 'Propuesta de mejora', tituloCorto: 'Propuesta', icono: 'ti-bulb', pendiente: true },
   { id: 'impacto', titulo: 'Impacto', tituloCorto: 'Impacto', icono: 'ti-chart-line', pendiente: true },
   { id: 'seguimiento', titulo: 'Seguimiento', tituloCorto: 'Seguim.', icono: 'ti-checklist', pendiente: true },
@@ -309,6 +584,64 @@ const REGLAS = [
     cuando: (d) => n(d.salesTotales) > P.UMBRALES_AGUA.salesTotales.limite,
     mensaje: (d) => `Las sales totales (${d.salesTotales} g/L) superan el límite de referencia de ${P.UMBRALES_AGUA.salesTotales.limite} g/L para bovinos de carne. Umbral provisorio.` },
 
+  // --- monte nativo (Ley 26.331 / MBGI) ---
+  { nivel: 'error',
+    cuando: (d) => {
+      const suma = CATEGORIAS_OTBN.reduce((acc, c) => acc + n((d.otbn || {})[c]), 0);
+      return suma > 0 && n(d.superficieTotal) > 0 && suma > n(d.superficieTotal) * 1.001;
+    },
+    mensaje: 'La suma de las categorías del OTBN supera la superficie total del establecimiento.' },
+
+  { nivel: 'aviso',
+    cuando: (d) => d.desmonte5 === 'Sí, sin autorización',
+    mensaje: 'Se declaró desmonte sin autorización en los últimos 5 años. Queda destacado en el PDF y en la Conformidad Técnica.',
+    destacar: true },
+
+  { nivel: 'aviso',
+    cuando: (d) => d.monteNativo === 'Sí' && d.planManejo === 'No tiene',
+    mensaje: 'El predio tiene monte nativo y no cuenta con plan de manejo aprobado (Ley 26.331 / MBGI).' },
+
+  { nivel: 'aviso',
+    cuando: (d) => {
+      const chaco = String(d.ecorregion || '').startsWith('Chaco');
+      return chaco && n(d.coberturaCopas) > 0 && n(d.coberturaCopas) < P.REFERENCIAS_MBGI.coberturaCopasChaquenaPct;
+    },
+    mensaje: (d) => `La cobertura de copas declarada (${d.coberturaCopas} %) está por debajo de la referencia chaqueña de ${P.REFERENCIAS_MBGI.coberturaCopasChaquenaPct} % o ${P.REFERENCIAS_MBGI.arbolesPorHaChaquena} árboles/ha. Referencia a confirmar.` },
+
+  { nivel: 'aviso',
+    cuando: (d) => {
+      const pct = Number(pctReserva(d)) || 0;
+      return d.monteNativo === 'Sí' && n(d.areaReserva) > 0 && pct < P.REFERENCIAS_MBGI.reservaForestalPct;
+    },
+    mensaje: (d) => `La reserva sin ganado es el ${pctReserva(d)} % de la superficie total, por debajo de la referencia MBGI del ${P.REFERENCIAS_MBGI.reservaForestalPct} %. Referencia a confirmar.` },
+
+  { nivel: 'aviso',
+    cuando: (d) => (Number(pctBancoForrajero(d)) || 0) > P.REFERENCIAS_MBGI.bancoForrajeroPctAmarillo,
+    mensaje: (d) => `El banco forrajero ocupa el ${pctBancoForrajero(d)} % del área amarilla, por encima de la referencia MBGI del ${P.REFERENCIAS_MBGI.bancoForrajeroPctAmarillo} %. Referencia a confirmar.` },
+
+  { nivel: 'aviso',
+    cuando: (d) => n(d.superficieTotal) > P.REFERENCIAS_MBGI.declaracionJuradaHastaHa && d.monteNativo === 'Sí',
+    mensaje: `Por encima de ${P.REFERENCIAS_MBGI.declaracionJuradaHastaHa} ha, la propuesta MBGI pide estudio de impacto ambiental y social, no declaración jurada. A confirmar según la norma vigente en la provincia.` },
+
+  // --- bienestar animal y sanidad ---
+  { nivel: 'aviso',
+    cuando: (d) => d.vacunacionSenasa === 'No',
+    mensaje: 'Las vacunaciones obligatorias del SENASA no están al día.',
+    destacar: true },
+
+  { nivel: 'aviso',
+    cuando: (d) => d.castracionDescorne === 'Sin analgesia',
+    mensaje: 'Se declara castración o descorne sin analgesia. Es uno de los puntos del principio de bienestar animal de la MACS.' },
+
+  { nivel: 'aviso',
+    cuando: (d) => d.gestionEnvases === 'Quema' || d.gestionEnvases === 'Entierro',
+    mensaje: 'Los envases de fitosanitarios y veterinarios se queman o entierran, en vez de ir a un centro de acopio.' },
+
+  { nivel: 'aviso',
+    cuando: (d) => d.trabajadoresRegistrados === 'Ninguno',
+    mensaje: 'Se declara que ningún trabajador está registrado.',
+    destacar: true },
+
   { nivel: 'aviso',
     cuando: (d) => n(d.arsenico) > P.UMBRALES_AGUA.arsenico.limite,
     mensaje: (d) => `El arsénico (${d.arsenico} mg/L) supera el límite de referencia de ${P.UMBRALES_AGUA.arsenico.limite} mg/L. Umbral provisorio.` }
@@ -316,6 +649,6 @@ const REGLAS = [
 
 module.exports = {
   SOLAPAS, REGLAS,
-  MESES, CATEGORIAS_RODEO, TIPOS_VEGETACION,
-  evTotales, cargaAnimal, cabezasTotales, haceCria
+  MESES, CATEGORIAS_RODEO, TIPOS_VEGETACION, CATEGORIAS_OTBN, TEXTURAS_SUELO, ESCALA_5,
+  evTotales, cargaAnimal, cabezasTotales, haceCria, esRegenerativo, pctReserva, pctBancoForrajero
 };

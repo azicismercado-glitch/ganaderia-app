@@ -14,13 +14,11 @@ const CSS = () => fs.readFileSync(path.join(__dirname, '..', 'public', 'styles.c
 const APP = String.raw`
 const { DEF, MOTOR, RENDER } = window.FORM;
 const { SOLAPAS } = DEF;
-const { escH, esc, renderCampo, agruparEnFilas, areaHa, rutaDe } = RENDER;
+const { escH, esc, ac, renderCampo, agruparEnFilas } = RENDER;
 RENDER.setEditable(true);
 
 const CLAVE = 'ganaderia-offline-v1';
 let state = { data: MOTOR.emptyData(), fotos: [], solapa: 'estab', sinExportar: false };
-const dat = () => state.data;
-const puedeEditar = () => true;
 
 function cargar() {
   try {
@@ -38,34 +36,50 @@ function guardar() {
     pintarEstado();
   }, 400);
 }
+const guardarYRedibujar = () => { guardar(); render(); };
 
-// --- los mismos nombres de manejadores que usa la app ---
+// --- campos de la raíz ---
 function setCampo(k, v) { state.data[k] = v; guardar(); }
-function setCampoYRedibujar(k, v) { state.data[k] = v; guardar(); render(); }
-function setChip(k, v) { state.data[k] = state.data[k] === v ? '' : v; guardar(); render(); }
+function setCampoYRedibujar(k, v) { state.data[k] = v; guardarYRedibujar(); }
+function setChip(k, v) { state.data[k] = state.data[k] === v ? '' : v; guardarYRedibujar(); }
 function alternar(k, v) {
   if (!Array.isArray(state.data[k])) state.data[k] = [];
   const a = state.data[k], i = a.indexOf(v);
   if (i >= 0) a.splice(i, 1); else a.push(v);
-  guardar(); render();
+  guardarYRedibujar();
 }
+
+// --- tablas ---
 function setTablaFija(k, fila, col, valor, unaCol) {
   if (!state.data[k] || typeof state.data[k] !== 'object') state.data[k] = {};
   if (unaCol) state.data[k][fila] = valor;
   else { if (!state.data[k][fila]) state.data[k][fila] = {}; state.data[k][fila][col] = valor; }
   guardar();
 }
-function agregarFila(k) { if (!Array.isArray(state.data[k])) state.data[k] = []; state.data[k].push({}); guardar(); render(); }
-function quitarFila(k, i) { state.data[k].splice(i, 1); guardar(); render(); }
+function agregarFila(k) { if (!Array.isArray(state.data[k])) state.data[k] = []; state.data[k].push({}); guardarYRedibujar(); }
+function quitarFila(k, i) { state.data[k].splice(i, 1); guardarYRedibujar(); }
 function setFila(k, i, col, v) { if (!state.data[k][i]) state.data[k][i] = {}; state.data[k][i][col] = v; guardar(); }
 
-// Sin conexión los archivos se guardan como dataUrl y viajan dentro del .json.
+// --- repetidores ---
+const item = (k, i) => { if (!Array.isArray(state.data[k])) state.data[k] = []; if (!state.data[k][i]) state.data[k][i] = {}; return state.data[k][i]; };
+function agregarItem(k) { if (!Array.isArray(state.data[k])) state.data[k] = []; state.data[k].push({}); guardarYRedibujar(); }
+function quitarItem(k, i) { state.data[k].splice(i, 1); guardarYRedibujar(); }
+function setCampoRep(k, i, sk, v) { item(k, i)[sk] = v; guardar(); }
+function setCampoYRedibujarRep(k, i, sk, v) { item(k, i)[sk] = v; guardarYRedibujar(); }
+function setChipRep(k, i, sk, v) { const it = item(k, i); it[sk] = it[sk] === v ? '' : v; guardarYRedibujar(); }
+function alternarRep(k, i, sk, v) {
+  const it = item(k, i);
+  if (!Array.isArray(it[sk])) it[sk] = [];
+  const j = it[sk].indexOf(v);
+  if (j >= 0) it[sk].splice(j, 1); else it[sk].push(v);
+  guardarYRedibujar();
+}
+
+// --- archivos: sin conexión se guardan como dataUrl y viajan en el .json ---
 function campoDeRuta(ruta) {
-  let anidado = null;
-  let r = ruta;
+  let anidado = null, r = ruta;
   if (r.endsWith('-kmz')) { anidado = 'archivo'; r = r.slice(0, -4); }
-  const k = r.replace(/-([a-z])/g, (m, c) => c.toUpperCase());
-  return { k, anidado };
+  return { k: r.replace(/-([a-z])/g, (m, c) => c.toUpperCase()), anidado };
 }
 function subirArchivo(ruta, input) {
   const f = input.files && input.files[0];
@@ -76,7 +90,7 @@ function subirArchivo(ruta, input) {
     const a = { dataUrl: fr.result, originalName: f.name, mimetype: f.type || '', url: fr.result };
     if (anidado) state.data[k] = Object.assign({ puntos: [] }, state.data[k] || {}, { [anidado]: a });
     else state.data[k] = a;
-    guardar(); render();
+    guardarYRedibujar();
   };
   fr.readAsDataURL(f);
 }
@@ -84,9 +98,10 @@ function quitarArchivo(ruta) {
   const { k, anidado } = campoDeRuta(ruta);
   if (anidado) state.data[k] = Object.assign({}, state.data[k] || {}, { [anidado]: null });
   else state.data[k] = null;
-  guardar(); render();
+  guardarYRedibujar();
 }
 
+// --- GPS ---
 function gpsActual() {
   return new Promise((res, rej) => {
     if (!navigator.geolocation) return rej(new Error('Este dispositivo no permite ubicación.'));
@@ -97,7 +112,11 @@ function gpsActual() {
   });
 }
 async function usarMiUbicacion(k) {
-  try { const p = await gpsActual(); setCampo(k, p.lat + ', ' + p.lng); render(); }
+  try { const p = await gpsActual(); state.data[k] = p.lat + ', ' + p.lng; guardarYRedibujar(); }
+  catch (e) { aviso(e.message, true); }
+}
+async function usarMiUbicacionRep(k, i, sk) {
+  try { const p = await gpsActual(); item(k, i)[sk] = p.lat + ', ' + p.lng; guardarYRedibujar(); }
   catch (e) { aviso(e.message, true); }
 }
 async function marcarPunto(k) {
@@ -105,13 +124,14 @@ async function marcarPunto(k) {
     const p = await gpsActual();
     const v = state.data[k] || { archivo: null, puntos: [] };
     v.puntos = (v.puntos || []).concat([p]);
-    state.data[k] = v; guardar(); render();
+    state.data[k] = v; guardarYRedibujar();
   } catch (e) { aviso(e.message, true); }
 }
-function deshacerPunto(k) { state.data[k].puntos.pop(); guardar(); render(); }
-function borrarContorno(k) { state.data[k].puntos = []; guardar(); render(); }
+function deshacerPunto(k) { state.data[k].puntos.pop(); guardarYRedibujar(); }
+function borrarContorno(k) { state.data[k].puntos = []; guardarYRedibujar(); }
 function bajarKml(k) {
   const pts = (state.data[k] || {}).puntos || [];
+  if (pts.length < 3) return;
   const coords = pts.concat([pts[0]]).map((p) => p.lng + ',' + p.lat + ',0').join(' ');
   bajar('contorno.kml',
     '<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><Placemark>' +
@@ -120,6 +140,7 @@ function bajarKml(k) {
     'application/vnd.google-earth.kml+xml');
 }
 
+// --- fotos ---
 function subirFoto(slot, input) {
   const f = input.files && input.files[0];
   if (!f) return;
@@ -129,11 +150,11 @@ function subirFoto(slot, input) {
     try { p = await gpsActual(); } catch (e) { /* la foto sin GPS igual sirve */ }
     state.fotos = state.fotos.filter((x) => x.slotIndex !== slot);
     state.fotos.push({ slotIndex: slot, dataUrl: fr.result, mimetype: f.type, lat: p && p.lat, lng: p && p.lng });
-    guardar(); render();
+    guardarYRedibujar();
   };
   fr.readAsDataURL(f);
 }
-function borrarFoto(slot) { state.fotos = state.fotos.filter((x) => x.slotIndex !== slot); guardar(); render(); }
+function borrarFoto(slot) { state.fotos = state.fotos.filter((x) => x.slotIndex !== slot); guardarYRedibujar(); }
 
 // --- exportar / retomar ---
 function bajar(nombre, contenido, tipo) {
@@ -160,7 +181,7 @@ function abrirArchivo(input) {
       if (!j.data) throw new Error('El archivo no tiene datos de diagnóstico.');
       state.data = MOTOR.normalizar(j.data);
       state.fotos = j.fotos || [];
-      guardar(); render();
+      guardarYRedibujar();
       aviso('Diagnóstico abierto. Podés seguir cargándolo.');
     } catch (e) { aviso('No se pudo abrir: ' + e.message, true); }
   };
@@ -187,7 +208,8 @@ function pintarEstado() {
 function render() {
   const vis = MOTOR.solapasVisibles(state.data).filter((s) => !s.especial || s.especial === 'fotos');
   if (!vis.some((s) => s.id === state.solapa)) state.solapa = vis[0].id;
-  const tabs = vis.map((s) => '<button class="' + (state.solapa === s.id ? 'active' : '') + '" onclick="irSolapa(\'' + s.id + '\')">' + esc(s.tituloCorto || s.titulo) + '</button>').join('');
+  const tabs = vis.map((s) => '<button class="' + (state.solapa === s.id ? 'active' : '') + '"' +
+    ac('irSolapa', { tab: s.id }) + '>' + esc(s.tituloCorto || s.titulo) + '</button>').join('');
 
   const solapa = SOLAPAS.find((s) => s.id === state.solapa);
   let cuerpo;
@@ -204,8 +226,8 @@ function render() {
 
   const i = vis.findIndex((s) => s.id === state.solapa);
   const nav = '<div class="nav-row">' +
-    (i > 0 ? '<button class="nav-btn" onclick="irSolapa(\'' + vis[i - 1].id + '\')">« ' + esc(vis[i - 1].tituloCorto || vis[i - 1].titulo) + '</button>' : '<span></span>') +
-    (i < vis.length - 1 ? '<button class="nav-btn primary" onclick="irSolapa(\'' + vis[i + 1].id + '\')">' + esc(vis[i + 1].tituloCorto || vis[i + 1].titulo) + ' »</button>' : '<span></span>') +
+    (i > 0 ? '<button class="nav-btn"' + ac('irSolapa', { tab: vis[i - 1].id }) + '>« ' + esc(vis[i - 1].tituloCorto || vis[i - 1].titulo) + '</button>' : '<span></span>') +
+    (i < vis.length - 1 ? '<button class="nav-btn primary"' + ac('irSolapa', { tab: vis[i + 1].id }) + '>' + esc(vis[i + 1].tituloCorto || vis[i + 1].titulo) + ' »</button>' : '<span></span>') +
     '</div>';
 
   document.getElementById('tabs').innerHTML = tabs;
@@ -217,11 +239,12 @@ function irSolapa(id) { state.solapa = id; render(); }
 function pantallaFotos() {
   const slots = [0, 1, 2, 3, 4, 5].map((i) => {
     const f = state.fotos.find((x) => x.slotIndex === i);
-    if (f) return '<div class="photo-slot"><img src="' + esc(f.dataUrl) + '" alt="Foto ' + (i + 1) + '">' +
-      '<div class="hint">' + (f.lat != null ? f.lat + ', ' + f.lng : 'Sin coordenadas') + '</div>' +
-      '<button class="add-row-btn" style="margin:4px 0 0" onclick="borrarFoto(' + i + ')">Quitar</button></div>';
-    return '<div class="photo-slot empty"><div class="hint">Foto ' + (i + 1) + '</div>' +
-      '<input type="file" accept="image/*" capture="environment" onchange="subirFoto(' + i + ',this)"></div>';
+    if (f) return '<div class="photo-slot filled"><img src="' + esc(f.dataUrl) + '" alt="Foto ' + (i + 1) + '">' +
+      '<button class="photo-remove"' + ac('borrarFoto', { i }) + '>×</button></div>';
+    return '<div class="photo-slot"><label style="display:block;text-align:center;cursor:pointer">' +
+      '<div class="hint">Foto ' + (i + 1) + '</div>' +
+      '<input type="file" accept="image/*" capture="environment" style="display:none"' + ac('subirFoto', { i }) + '>' +
+      '<i class="ti ti-camera-plus"></i></label></div>';
   }).join('');
   return '<div class="section-card"><div class="section-title"><i class="ti ti-camera"></i> Fotos del establecimiento</div>' +
     '<div class="hint" style="margin-bottom:8px">Hasta 6 fotos, con las coordenadas del lugar.</div>' +
@@ -239,10 +262,43 @@ function aviso(msg, esError) {
 
 window.addEventListener('beforeunload', (e) => { if (state.sinExportar) { e.preventDefault(); e.returnValue = ''; } });
 
-Object.assign(window, {
-  setCampo, setCampoYRedibujar, setChip, alternar, setTablaFija, agregarFila, quitarFila, setFila,
-  subirArchivo, quitarArchivo, usarMiUbicacion, marcarPunto, deshacerPunto, borrarContorno, bajarKml,
-  subirFoto, borrarFoto, irSolapa, exportar, abrirArchivo, empezarDeCero
+// --- acciones: un solo escuchador por tipo de evento (sin onclick en el HTML) ---
+const num = (x) => Number(x);
+RENDER.despachador(document, {
+  click: {
+    exportar, empezarDeCero,
+    irSolapa: (p) => irSolapa(p.tab),
+    setChip: (p) => setChip(p.k, p.v),
+    alternar: (p) => alternar(p.k, p.v),
+    setChipRep: (p) => setChipRep(p.k, num(p.i), p.sk, p.v),
+    alternarRep: (p) => alternarRep(p.k, num(p.i), p.sk, p.v),
+    agregarFila: (p) => agregarFila(p.k),
+    quitarFila: (p) => quitarFila(p.k, num(p.i)),
+    agregarItem: (p) => agregarItem(p.k),
+    quitarItem: (p) => quitarItem(p.k, num(p.i)),
+    quitarArchivo: (p) => quitarArchivo(p.ruta),
+    usarMiUbicacion: (p) => usarMiUbicacion(p.k),
+    usarMiUbicacionRep: (p) => usarMiUbicacionRep(p.k, num(p.i), p.sk),
+    marcarPunto: (p) => marcarPunto(p.k),
+    deshacerPunto: (p) => deshacerPunto(p.k),
+    borrarContorno: (p) => borrarContorno(p.k),
+    bajarKml: (p) => bajarKml(p.k),
+    borrarFoto: (p) => borrarFoto(num(p.i))
+  },
+  input: {
+    setCampo: (p, el) => setCampo(p.k, el.value),
+    setCampoRep: (p, el) => setCampoRep(p.k, num(p.i), p.sk, el.value),
+    setTablaFija: (p, el) => setTablaFija(p.k, p.f, p.c, el.value, p.una === '1'),
+    setFila: (p, el) => setFila(p.k, num(p.i), p.c, el.value)
+  },
+  change: {
+    setCampoYRedibujar: (p, el) => setCampoYRedibujar(p.k, el.value),
+    setCampoYRedibujarRep: (p, el) => setCampoYRedibujarRep(p.k, num(p.i), p.sk, el.value),
+    setFila: (p, el) => setFila(p.k, num(p.i), p.c, el.value),
+    subirArchivo: (p, el) => subirArchivo(p.ruta, el),
+    subirFoto: (p, el) => subirFoto(num(p.i), el),
+    abrirArchivo: (p, el) => abrirArchivo(el)
+  }
 });
 
 cargar();
@@ -273,10 +329,10 @@ ${CSS()}
     <p>Se guarda solo en este teléfono. Al volver a tener señal, exportá el archivo e importalo en la app.</p>
   </div>
   <div class="offline-acciones">
-    <button class="add-row-btn" style="margin:0" onclick="exportar()"><i class="ti ti-download"></i> Exportar archivo</button>
+    <button class="add-row-btn" style="margin:0" data-ac="exportar"><i class="ti ti-download"></i> Exportar archivo</button>
     <label class="add-row-btn" style="margin:0;cursor:pointer"><i class="ti ti-folder-open"></i> Abrir archivo
-      <input type="file" accept=".json" style="display:none" onchange="abrirArchivo(this)"></label>
-    <button class="add-row-btn" style="margin:0" onclick="empezarDeCero()"><i class="ti ti-trash"></i> Empezar de cero</button>
+      <input type="file" accept=".json" style="display:none" data-ac="abrirArchivo"></label>
+    <button class="add-row-btn" style="margin:0" data-ac="empezarDeCero"><i class="ti ti-trash"></i> Empezar de cero</button>
   </div>
   <div id="estado"></div>
   <div class="tabs" id="tabs"></div>
