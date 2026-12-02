@@ -23,7 +23,7 @@ let state = {
   user: JSON.parse(localStorage.getItem('user') || 'null'),
   view: 'home', diags: [], currentId: null, currentDiag: null,
   activeTab: 'estab', loginError: '', cambioClaveError: '',
-  reauth: null, toastTimer: null
+  reauth: null, visitaForm: null, toastTimer: null
 };
 
 // ---------------------------------------------------------------- API ------
@@ -269,7 +269,8 @@ function contenidoSolapa(d) {
     </div>`;
   }).join('');
 
-  return bannerBloqueo() + panelAvisos(d) + grupos + filaNav();
+  const extra = solapa.especial === 'seguimiento' ? bloqueVisitas(d) : '';
+  return bannerBloqueo() + panelAvisos(d) + grupos + extra + filaNav();
 }
 
 // ------------------------------------------------------------ guardado -----
@@ -322,6 +323,33 @@ function setFila(k, i, col, valor) {
   if (!puedeEditar()) return;
   if (!dat()[k][i]) dat()[k][i] = {};
   dat()[k][i][col] = valor;
+  programarGuardado();
+}
+// Para las columnas de las que depende otra (la categoría del nomenclador,
+// que manda sobre la subcategoría): al cambiarla hay que redibujar y limpiar
+// la que colgaba de ella.
+function setFilaYRedibujar(k, i, col, valor) {
+  if (!puedeEditar()) return;
+  if (!dat()[k][i]) dat()[k][i] = {};
+  const fila = dat()[k][i];
+  if (fila[col] !== valor) {
+    const campo = campoPorClave(k);
+    (campo && campo.columnas || []).forEach((col2) => { if (col2.depende === col) fila[col2.k] = ''; });
+  }
+  fila[col] = valor;
+  guardarYRedibujar();
+}
+// Busca la definición de un campo por su clave (para saber qué columnas
+// dependen de cuál).
+function campoPorClave(k) {
+  let found = null;
+  MOTOR.recorrerCampos(dat(), (c) => { if (c.k === k) found = c; }, { soloVisibles: false });
+  return found;
+}
+function setIndicador(i, col, valor) {
+  if (!puedeEditar()) return;
+  if (!dat().indicadores[i]) return;
+  dat().indicadores[i][col] = valor;
   programarGuardado();
 }
 
@@ -449,6 +477,126 @@ async function subirFoto(slot, input) {
 async function borrarFoto(slot) {
   try { await api(`/diagnosticos/${state.currentId}/fotos/${slot}`, { method: 'DELETE' }); await recargarDiag(); }
   catch (e) { manejarErrorSesion(e); }
+}
+
+// --------------------------------------------------- visitas de seguimiento
+// Se habilitan recién cuando CFI valida el diagnóstico. Van a una tabla
+// aparte del servidor, nunca dentro del contenido firmado.
+const indicadoresDeclarados = (d) => (d.data.indicadores || []).filter((i) => MOTOR.has(i.actual) || MOTOR.has(i.proyectada));
+const fechaAR = (iso) => (iso ? String(iso).split('-').reverse().join('/') : '');
+
+function bloqueVisitas(d) {
+  const habilitado = d.docStatus === 'firmado_cfi';
+  if (!habilitado) {
+    return `<div class="section-card"><div class="section-title"><i class="ti ti-calendar-check"></i> Registro de visitas</div>
+      <div class="hint">Se habilita cuando CFI valida el diagnóstico.</div></div>`;
+  }
+  const puedeCargar = state.user.role === 'tecnico';
+  const lista = (d.visitas || []).map((v) => {
+    const inds = (v.indicadores || []).map((i) => `<div class="resumen-kv">
+      <span>${esc(i.indicador)}</span>
+      <b>${esc(i.valor)}${i.unidad ? ' ' + esc(i.unidad) : ''}${i.proyectada ? ` · proyectado ${esc(i.proyectada)}` : ''}${i.logrado ? ` · ${esc(i.logrado)}` : ''}</b>
+    </div>`).join('');
+    return `<div class="rep-item">
+      <div class="rep-head">
+        <b>Visita del ${esc(fechaAR(v.fecha))}</b>
+        ${puedeCargar ? `<span style="display:flex;gap:4px">
+          <button type="button" class="row-remove"${ac('editarVisita', { id: v.id })}><i class="ti ti-pencil"></i></button>
+          <button type="button" class="row-remove"${ac('borrarVisita', { id: v.id })}><i class="ti ti-trash"></i></button>
+        </span>` : ''}
+      </div>
+      ${v.avanceObra != null ? `<div class="hint">Avance de obra: <b>${v.avanceObra}%</b></div>` : ''}
+      ${inds}
+      ${v.observaciones ? `<div class="hint">${esc(v.observaciones)}</div>` : ''}
+      <div class="hint">Cargada por ${esc(v.usuario)}</div>
+    </div>`;
+  }).join('');
+
+  const boton = puedeCargar && !state.visitaForm
+    ? `<button type="button" class="add-row-btn"${ac('nuevaVisita')}><i class="ti ti-plus"></i> Registrar visita</button>` : '';
+
+  return `<div class="section-card"><div class="section-title"><i class="ti ti-calendar-check"></i> Registro de visitas</div>
+    ${lista || '<div class="empty-state">Todavía no hay visitas registradas.</div>'}
+    ${state.visitaForm ? formularioVisita(d) : boton}
+  </div>`;
+}
+
+function formularioVisita(d) {
+  const f = state.visitaForm;
+  const filas = indicadoresDeclarados(d).map((ind, i) => `<tr>
+    <td style="min-width:150px">${esc(ind.indicador)}</td>
+    <td style="white-space:nowrap">${esc(ind.proyectada || '—')}${ind.unidad ? ' ' + esc(ind.unidad) : ''}</td>
+    <td><input type="text" value="${esc((f.valores || {})[ind.indicador] || '')}"${ac('setVisitaValor', { ind: ind.indicador })}></td>
+  </tr>`).join('');
+
+  return `<div class="rep-item">
+    <div class="rep-head"><b>${f.id ? 'Editar visita' : 'Nueva visita'}</b></div>
+    <div class="row2">
+      <div class="field-group"><label>Fecha <span class="req">*</span></label>
+        <input type="date" value="${esc(f.fecha)}"${ac('setVisita', { c: 'fecha' })}></div>
+      <div class="field-group"><label>Avance de obra <span class="hint" style="font-weight:400">(%)</span></label>
+        <input type="number" min="0" max="100" value="${esc(f.avanceObra)}"${ac('setVisita', { c: 'avanceObra' })}></div>
+    </div>
+    ${filas ? `<div class="field-group"><label>Valor real de cada indicador</label>
+      <div class="table-scroll"><table>
+        <thead><tr><th>Indicador</th><th>Proyectado</th><th>Valor real</th></tr></thead>
+        <tbody>${filas}</tbody></table></div>
+      <div class="hint">La comparación contra lo proyectado la calcula el servidor.</div></div>`
+      : '<div class="hint">El diagnóstico no declaró indicadores de impacto, así que no hay nada que comparar.</div>'}
+    <div class="field-group"><label>Observaciones</label>
+      <textarea${ac('setVisita', { c: 'observaciones' })}>${esc(f.observaciones)}</textarea></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="btn btn-primary"${ac('guardarVisita')}><i class="ti ti-device-floppy"></i> Guardar visita</button>
+      <button class="btn btn-ghost"${ac('cancelarVisita')}>Cancelar</button>
+    </div>
+  </div>`;
+}
+
+const hoyISO = () => new Date().toISOString().slice(0, 10);
+function nuevaVisita() {
+  state.visitaForm = { id: null, fecha: hoyISO(), avanceObra: '', observaciones: '', valores: {} };
+  render();
+}
+function editarVisita(id) {
+  const v = (dg().visitas || []).find((x) => String(x.id) === String(id));
+  if (!v) return;
+  const valores = {};
+  (v.indicadores || []).forEach((i) => { valores[i.indicador] = i.valor; });
+  state.visitaForm = {
+    id: v.id, fecha: v.fecha, avanceObra: v.avanceObra == null ? '' : String(v.avanceObra),
+    observaciones: v.observaciones || '', valores
+  };
+  render();
+}
+function cancelarVisita() { state.visitaForm = null; render(); }
+function setVisita(campo, valor) { if (state.visitaForm) state.visitaForm[campo] = valor; }
+function setVisitaValor(indicador, valor) {
+  if (!state.visitaForm) return;
+  state.visitaForm.valores = state.visitaForm.valores || {};
+  state.visitaForm.valores[indicador] = valor;
+}
+async function guardarVisita() {
+  const f = state.visitaForm;
+  if (!f) return;
+  const cuerpo = {
+    fecha: f.fecha, avanceObra: f.avanceObra, observaciones: f.observaciones,
+    indicadores: Object.keys(f.valores || {}).map((k) => ({ indicador: k, valor: f.valores[k] }))
+  };
+  try {
+    const ruta = `/diagnosticos/${state.currentId}/seguimiento` + (f.id ? '/' + f.id : '');
+    await api(ruta, { method: f.id ? 'PUT' : 'POST', body: JSON.stringify(cuerpo) });
+    state.visitaForm = null;
+    showToast('Visita guardada');
+    await recargarDiag();
+  } catch (e) { manejarErrorSesion(e); }
+}
+async function borrarVisita(id) {
+  if (!confirm('¿Borrar esta visita?')) return;
+  try {
+    await api(`/diagnosticos/${state.currentId}/seguimiento/${id}`, { method: 'DELETE' });
+    showToast('Visita borrada');
+    await recargarDiag();
+  } catch (e) { manejarErrorSesion(e); }
 }
 
 // ------------------------------------------------------------- resumen -----
@@ -681,19 +829,34 @@ const ACCIONES = {
     bajarKml: (p) => bajarKml(p.k),
     borrarFoto: (p) => borrarFoto(num(p.i)),
     limpiarCanvas: (p) => limpiarCanvas(p.rol),
-    pedirFirma: (p) => pedirFirma(p.rol, p.accion)
+    pedirFirma: (p) => pedirFirma(p.rol, p.accion),
+    nuevaVisita, cancelarVisita, guardarVisita,
+    editarVisita: (p) => editarVisita(p.id),
+    borrarVisita: (p) => borrarVisita(p.id)
   },
   input: {
     setCampo: (p, el) => setCampo(p.k, el.value),
     setCampoRep: (p, el) => setCampoRep(p.k, num(p.i), p.sk, el.value),
     setTablaFija: (p, el) => setTablaFija(p.k, p.f, p.c, el.value, p.una === '1'),
     setFila: (p, el) => setFila(p.k, num(p.i), p.c, el.value),
+    setIndicador: (p, el) => setIndicador(num(p.i), p.c, el.value),
+    setVisita: (p, el) => setVisita(p.c, el.value),
+    setVisitaValor: (p, el) => setVisitaValor(p.ind, el.value),
     guardarInforme: (p, el) => guardarInforme(el.value)
   },
+  // "change" salta al salir del campo (o al elegir en un select): ahí se
+  // redibuja, para que los totales y los campos calculados se actualicen.
+  // Mientras se tipea solo se guarda, así no se pierde el foco.
   change: {
     setCampoYRedibujar: (p, el) => setCampoYRedibujar(p.k, el.value),
     setCampoYRedibujarRep: (p, el) => setCampoYRedibujarRep(p.k, num(p.i), p.sk, el.value),
-    setFila: (p, el) => setFila(p.k, num(p.i), p.c, el.value),
+    setCampo: (p, el) => { setCampo(p.k, el.value); guardarYRedibujar(); },
+    setCampoRep: (p, el) => { setCampoRep(p.k, num(p.i), p.sk, el.value); guardarYRedibujar(); },
+    setTablaFija: (p, el) => { setTablaFija(p.k, p.f, p.c, el.value, p.una === '1'); guardarYRedibujar(); },
+    setFila: (p, el) => { setFila(p.k, num(p.i), p.c, el.value); guardarYRedibujar(); },
+    setFilaYRedibujar: (p, el) => setFilaYRedibujar(p.k, num(p.i), p.c, el.value),
+    setIndicador: (p, el) => setIndicador(num(p.i), p.c, el.value),
+    setVisita: (p, el) => setVisita(p.c, el.value),
     subirArchivo: (p, el) => subirArchivo(p.ruta, el),
     subirFoto: (p, el) => subirFoto(num(p.i), el)
   },

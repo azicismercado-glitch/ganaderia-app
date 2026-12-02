@@ -46,6 +46,13 @@ const tieneFuenteNatural = (d) => (d.fuentesAgua || []).some((f) => ['Río o arr
 const esRegenerativo = (d) => d.regenerativo === 'Sí';
 const tieneAnalisisSuelo = (d) => d.analisisSuelo === 'Posee';
 
+// Nomenclador de inversiones: las subcategorías dependen de la categoría
+// elegida en la misma fila.
+function subcategoriasDe(valorCategoria) {
+  const cat = P.NOMENCLADOR.find((c) => `${c.n1} — ${c.label}` === valorCategoria);
+  return cat ? cat.items.map((i) => `${i.n2} — ${i.label}`) : [];
+}
+
 // --- Cálculos derivados ----------------------------------------------------
 function evTotales(d) {
   const filas = d.existencias || {};
@@ -532,10 +539,140 @@ const SOLAPAS = [
     ]
   },
 
-  // ------------------------------------------------- 10 a 12 (próxima tanda)
-  { id: 'propuesta', titulo: 'Propuesta de mejora', tituloCorto: 'Propuesta', icono: 'ti-bulb', pendiente: true },
-  { id: 'impacto', titulo: 'Impacto', tituloCorto: 'Impacto', icono: 'ti-chart-line', pendiente: true },
-  { id: 'seguimiento', titulo: 'Seguimiento', tituloCorto: 'Seguim.', icono: 'ti-checklist', pendiente: true },
+  // --------------------------------------------------------------- 10 -------
+  {
+    id: 'propuesta', titulo: 'Propuesta de mejora', tituloCorto: 'Propuesta', icono: 'ti-bulb',
+    grupos: [
+      {
+        titulo: 'Qué se propone y por qué',
+        campos: [
+          { k: 'descripcionMejora', label: 'Descripción técnica de la mejora', tipo: 'textoLargo', firma: true },
+          { k: 'objetivosMejora', label: 'Objetivos específicos', tipo: 'textoLargo' },
+          { k: 'problemaResuelve', label: 'Problema que resuelve', tipo: 'textoLargo' },
+          { k: 'justificacion', label: 'Justificación técnica', tipo: 'textoLargo' },
+          { k: 'plazoMeses', label: 'Plazo de ejecución', tipo: 'numero', unidad: 'meses', firma: true }
+        ]
+      },
+      {
+        titulo: 'Inversiones propuestas',
+        campos: [
+          { k: 'inversiones', label: 'Inversiones según el nomenclador', tipo: 'tablaDinamica', firma: true,
+            etiquetaFila: 'inversión',
+            hint: 'Hay que cargar al menos una inversión con su categoría y monto. Nomenclador provisorio, a validar con el CFI.',
+            columnas: [
+              { k: 'codN1', label: 'Categoría', tipo: 'lista', opciones: P.NOMENCLADOR.map((c) => `${c.n1} — ${c.label}`) },
+              { k: 'codN2', label: 'Subcategoría', tipo: 'listaDependiente', depende: 'codN1', opcionesPor: subcategoriasDe },
+              { k: 'detalle', label: 'Detalle', tipo: 'texto' },
+              { k: 'monto', label: 'Monto (ARS)', tipo: 'numero' }
+            ],
+            totalColumna: 'monto', totalEtiqueta: 'Total de la inversión propuesta' }
+        ]
+      },
+      {
+        titulo: 'Materiales y cronograma',
+        campos: [
+          { k: 'materiales', label: 'Materiales', tipo: 'tablaDinamica', etiquetaFila: 'material',
+            columnas: [
+              { k: 'item', label: 'Ítem', tipo: 'texto' },
+              { k: 'cantidad', label: 'Cantidad', tipo: 'numero' },
+              { k: 'unidad', label: 'Unidad', tipo: 'lista', opciones: P.UNIDADES_MATERIAL },
+              { k: 'obs', label: 'Observaciones', tipo: 'texto' }
+            ] },
+          { k: 'cronograma', label: 'Cronograma de ejecución', tipo: 'tablaDinamica', etiquetaFila: 'etapa',
+            columnas: [
+              { k: 'etapa', label: 'Etapa', tipo: 'texto' },
+              { k: 'desde', label: 'Desde', tipo: 'fecha' },
+              { k: 'hasta', label: 'Hasta', tipo: 'fecha' }
+            ] }
+        ]
+      },
+      {
+        titulo: 'Presupuesto',
+        campos: [
+          { k: 'cuentaConPresupuesto', label: '¿Cuenta con presupuesto?', tipo: 'sino' },
+          { k: 'presupuestoCarga', label: '¿Cómo lo carga?', tipo: 'lista',
+            opciones: ['Adjuntar archivo', 'Ítem por ítem'], cuando: (d) => d.cuentaConPresupuesto === 'Sí' },
+          { k: 'presupuestoArchivo', label: 'Archivo del presupuesto', tipo: 'archivo', acepta: 'imagen-pdf',
+            cuando: (d) => d.presupuestoCarga === 'Adjuntar archivo' },
+          { k: 'presupuestoDetallado', label: 'Presupuesto ítem por ítem', tipo: 'tablaDinamica', etiquetaFila: 'ítem',
+            cuando: (d) => d.presupuestoCarga === 'Ítem por ítem',
+            columnas: [
+              { k: 'item', label: 'Ítem', tipo: 'texto' },
+              { k: 'cantidad', label: 'Cantidad', tipo: 'numero' },
+              { k: 'unidad', label: 'Unidad', tipo: 'lista', opciones: P.UNIDADES_MATERIAL },
+              { k: 'precioUnitario', label: 'Precio unitario (ARS)', tipo: 'numero' }
+            ],
+            totalProducto: ['cantidad', 'precioUnitario'], totalEtiqueta: 'Total del presupuesto' }
+        ]
+      },
+      {
+        titulo: 'Financiamiento',
+        campos: [
+          { k: 'aporteProductor', label: 'Aporte del productor', tipo: 'numero', unidad: '%', fila: 2 },
+          { k: 'financiamientoSolicitado', label: 'Financiamiento solicitado', tipo: 'numero', unidad: '%', fila: 2 }
+        ]
+      }
+    ]
+  },
+
+  // --------------------------------------------------------------- 11 -------
+  {
+    id: 'impacto', titulo: 'Impacto', tituloCorto: 'Impacto', icono: 'ti-chart-line',
+    grupos: [
+      {
+        titulo: 'Indicadores',
+        campos: [
+          { k: 'indicadores', label: 'Indicadores de impacto', tipo: 'indicadores', firma: true,
+            hint: 'Hay que cargar al menos un indicador con la situación actual o la proyectada. Son los que después se comparan en cada visita de seguimiento.' }
+        ]
+      },
+      {
+        titulo: 'Impacto esperado',
+        campos: [
+          { k: 'impactoProductivo', label: 'Impacto productivo', tipo: 'textoLargo' },
+          { k: 'impactoEconomico', label: 'Impacto económico', tipo: 'textoLargo' },
+          { k: 'impactoAmbiental', label: 'Impacto ambiental', tipo: 'textoLargo' },
+          { k: 'impactoSocial', label: 'Impacto social', tipo: 'textoLargo' }
+        ]
+      }
+    ]
+  },
+
+  // --------------------------------------------------------------- 12 -------
+  {
+    id: 'seguimiento', titulo: 'Seguimiento', tituloCorto: 'Seguim.', icono: 'ti-checklist',
+    especial: 'seguimiento',
+    grupos: [
+      {
+        titulo: 'Plan de seguimiento',
+        campos: [
+          { k: 'tipoSeguimiento', label: 'Tipo de seguimiento', tipo: 'lista', otro: true,
+            opciones: ['Visita a campo', 'Auditoría documental', 'Monitoreo remoto', 'Mixto (campo y remoto)', 'Otro'] },
+          { k: 'cantidadVisitas', label: 'Cantidad de visitas', tipo: 'numero', unidad: 'visitas', firma: true,
+            cuando: (d) => d.tipoSeguimiento === 'Visita a campo' || d.tipoSeguimiento === 'Mixto (campo y remoto)' },
+          { k: 'fechaEstimadaSeguimiento', label: 'Fecha estimada de inicio', tipo: 'fecha', fila: 2 },
+          { k: 'responsableSeguimiento', label: 'Responsable técnico', tipo: 'texto', fila: 2 },
+          { k: 'recursosSeguimiento', label: 'Recursos necesarios', tipo: 'textoLargo' },
+          { k: 'metodosControl', label: 'Métodos de control', tipo: 'multi', otro: true,
+            opciones: ['Visita técnica', 'Monitoreo de sitios de suelo y vegetación', 'Registros de pastoreo',
+              'Pesadas', 'Tacto o ecografía', 'Análisis de suelo y agua', 'Otro'] },
+          { k: 'periodicidad', label: 'Periodicidad', tipo: 'lista', otro: true,
+            opciones: ['Mensual', 'Trimestral', 'Semestral', 'Por campaña', 'Anual', 'Otra'] },
+          { k: 'criteriosExito', label: 'Criterios de éxito', tipo: 'textoLargo' }
+        ]
+      },
+      {
+        titulo: 'Monitoreo regenerativo',
+        cuando: esRegenerativo,
+        campos: [
+          { k: 'notaEovSeguimiento', tipo: 'nota',
+            label: 'Con el módulo regenerativo activo, cada visita anual registra los indicadores de corto plazo de cada sitio, y los sitios fijos se vuelven a medir cada 5 años (infiltración, carbono y biodiversidad).' },
+          { k: 'frecuenciaMonitoreoEov', label: 'Frecuencia del monitoreo de corto plazo', tipo: 'lista',
+            opciones: ['Anual', 'Dos veces por año', 'Otra'], otro: true }
+        ]
+      }
+    ]
+  },
   { id: 'fotos', titulo: 'Fotos', tituloCorto: 'Fotos', icono: 'ti-camera', especial: 'fotos' },
   { id: 'resumen', titulo: 'Resumen', tituloCorto: 'Resumen', icono: 'ti-list-check', especial: 'resumen' },
   { id: 'firmas', titulo: 'Firmas', tituloCorto: 'Firmas', icono: 'ti-signature', especial: 'firmas' },
@@ -585,15 +722,19 @@ const REGLAS = [
     mensaje: (d) => `Las sales totales (${d.salesTotales} g/L) superan el límite de referencia de ${P.UMBRALES_AGUA.salesTotales.limite} g/L para bovinos de carne. Umbral provisorio.` },
 
   // --- monte nativo (Ley 26.331 / MBGI) ---
+  // Las reglas de monte solo corren si el predio DECLARÓ monte nativo: si no,
+  // la solapa está oculta y un dato viejo que quedó ahí no tiene que frenar
+  // la firma de un diagnóstico que ya no habla de monte.
   { nivel: 'error',
     cuando: (d) => {
+      if (d.monteNativo !== 'Sí') return false;
       const suma = CATEGORIAS_OTBN.reduce((acc, c) => acc + n((d.otbn || {})[c]), 0);
       return suma > 0 && n(d.superficieTotal) > 0 && suma > n(d.superficieTotal) * 1.001;
     },
     mensaje: 'La suma de las categorías del OTBN supera la superficie total del establecimiento.' },
 
   { nivel: 'aviso',
-    cuando: (d) => d.desmonte5 === 'Sí, sin autorización',
+    cuando: (d) => d.monteNativo === 'Sí' && d.desmonte5 === 'Sí, sin autorización',
     mensaje: 'Se declaró desmonte sin autorización en los últimos 5 años. Queda destacado en el PDF y en la Conformidad Técnica.',
     destacar: true },
 
@@ -603,6 +744,7 @@ const REGLAS = [
 
   { nivel: 'aviso',
     cuando: (d) => {
+      if (d.monteNativo !== 'Sí') return false;
       const chaco = String(d.ecorregion || '').startsWith('Chaco');
       return chaco && n(d.coberturaCopas) > 0 && n(d.coberturaCopas) < P.REFERENCIAS_MBGI.coberturaCopasChaquenaPct;
     },
@@ -616,7 +758,7 @@ const REGLAS = [
     mensaje: (d) => `La reserva sin ganado es el ${pctReserva(d)} % de la superficie total, por debajo de la referencia MBGI del ${P.REFERENCIAS_MBGI.reservaForestalPct} %. Referencia a confirmar.` },
 
   { nivel: 'aviso',
-    cuando: (d) => (Number(pctBancoForrajero(d)) || 0) > P.REFERENCIAS_MBGI.bancoForrajeroPctAmarillo,
+    cuando: (d) => d.monteNativo === 'Sí' && (Number(pctBancoForrajero(d)) || 0) > P.REFERENCIAS_MBGI.bancoForrajeroPctAmarillo,
     mensaje: (d) => `El banco forrajero ocupa el ${pctBancoForrajero(d)} % del área amarilla, por encima de la referencia MBGI del ${P.REFERENCIAS_MBGI.bancoForrajeroPctAmarillo} %. Referencia a confirmar.` },
 
   { nivel: 'aviso',
@@ -650,5 +792,6 @@ const REGLAS = [
 module.exports = {
   SOLAPAS, REGLAS,
   MESES, CATEGORIAS_RODEO, TIPOS_VEGETACION, CATEGORIAS_OTBN, TEXTURAS_SUELO, ESCALA_5,
-  evTotales, cargaAnimal, cabezasTotales, haceCria, esRegenerativo, pctReserva, pctBancoForrajero
+  evTotales, cargaAnimal, cabezasTotales, haceCria, esRegenerativo, pctReserva, pctBancoForrajero,
+  subcategoriasDe
 };

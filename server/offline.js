@@ -59,6 +59,20 @@ function setTablaFija(k, fila, col, valor, unaCol) {
 function agregarFila(k) { if (!Array.isArray(state.data[k])) state.data[k] = []; state.data[k].push({}); guardarYRedibujar(); }
 function quitarFila(k, i) { state.data[k].splice(i, 1); guardarYRedibujar(); }
 function setFila(k, i, col, v) { if (!state.data[k][i]) state.data[k][i] = {}; state.data[k][i][col] = v; guardar(); }
+// La categoría del nomenclador manda sobre la subcategoría: al cambiarla hay
+// que limpiar la que colgaba de ella y redibujar.
+function setFilaYRedibujar(k, i, col, v) {
+  if (!state.data[k][i]) state.data[k][i] = {};
+  const fila = state.data[k][i];
+  if (fila[col] !== v) {
+    let campo = null;
+    MOTOR.recorrerCampos(state.data, (c) => { if (c.k === k) campo = c; }, { soloVisibles: false });
+    ((campo && campo.columnas) || []).forEach((c2) => { if (c2.depende === col) fila[c2.k] = ''; });
+  }
+  fila[col] = v;
+  guardarYRedibujar();
+}
+function setIndicador(i, col, v) { if (state.data.indicadores[i]) { state.data.indicadores[i][col] = v; guardar(); } }
 
 // --- repetidores ---
 const item = (k, i) => { if (!Array.isArray(state.data[k])) state.data[k] = []; if (!state.data[k][i]) state.data[k][i] = {}; return state.data[k][i]; };
@@ -206,7 +220,7 @@ function pintarEstado() {
 }
 
 function render() {
-  const vis = MOTOR.solapasVisibles(state.data).filter((s) => !s.especial || s.especial === 'fotos');
+  const vis = MOTOR.solapasVisibles(state.data).filter((s) => !s.especial || s.especial === 'fotos' || s.especial === 'seguimiento');
   if (!vis.some((s) => s.id === state.solapa)) state.solapa = vis[0].id;
   const tabs = vis.map((s) => '<button class="' + (state.solapa === s.id ? 'active' : '') + '"' +
     ac('irSolapa', { tab: s.id }) + '>' + esc(s.tituloCorto || s.titulo) + '</button>').join('');
@@ -289,12 +303,20 @@ RENDER.despachador(document, {
     setCampo: (p, el) => setCampo(p.k, el.value),
     setCampoRep: (p, el) => setCampoRep(p.k, num(p.i), p.sk, el.value),
     setTablaFija: (p, el) => setTablaFija(p.k, p.f, p.c, el.value, p.una === '1'),
-    setFila: (p, el) => setFila(p.k, num(p.i), p.c, el.value)
+    setFila: (p, el) => setFila(p.k, num(p.i), p.c, el.value),
+    setIndicador: (p, el) => setIndicador(num(p.i), p.c, el.value)
   },
+  // "change" salta al salir del campo: ahí se redibuja, para que los totales
+  // y los campos calculados se actualicen sin perder el foco al tipear.
   change: {
     setCampoYRedibujar: (p, el) => setCampoYRedibujar(p.k, el.value),
     setCampoYRedibujarRep: (p, el) => setCampoYRedibujarRep(p.k, num(p.i), p.sk, el.value),
-    setFila: (p, el) => setFila(p.k, num(p.i), p.c, el.value),
+    setCampo: (p, el) => { setCampo(p.k, el.value); render(); },
+    setCampoRep: (p, el) => { setCampoRep(p.k, num(p.i), p.sk, el.value); render(); },
+    setTablaFija: (p, el) => { setTablaFija(p.k, p.f, p.c, el.value, p.una === '1'); render(); },
+    setFila: (p, el) => { setFila(p.k, num(p.i), p.c, el.value); render(); },
+    setFilaYRedibujar: (p, el) => setFilaYRedibujar(p.k, num(p.i), p.c, el.value),
+    setIndicador: (p, el) => setIndicador(num(p.i), p.c, el.value),
     subirArchivo: (p, el) => subirArchivo(p.ruta, el),
     subirFoto: (p, el) => subirFoto(num(p.i), el),
     abrirArchivo: (p, el) => abrirArchivo(el)

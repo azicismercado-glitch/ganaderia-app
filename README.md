@@ -142,14 +142,37 @@ archivo"; después se importa en la app.
 | 7 | Bienestar animal y sanidad | Lista |
 | 8 | Ambiente, residuos y energía | Lista |
 | 9 | Personas y gestión | Lista |
-| 10 | Propuesta de mejora | Falta |
-| 11 | Impacto | Falta |
-| 12 | Seguimiento | Falta |
+| 10 | Propuesta de mejora (nomenclador y presupuesto) | Lista |
+| 11 | Impacto (indicadores) | Lista |
+| 12 | Seguimiento (plan y registro de visitas) | Lista |
 | 13 | Fotos, Resumen, Firmas e Historial | Lista |
+
+El formulario está completo: **13 solapas, 183 campos y 21 reglas cruzadas**,
+todo definido en `form/definicion.js`.
+
+## Publicación
+
+`render.yaml` deja listo el despliegue en Render como Blueprint. La base es la
+de **Neon** (la misma cuenta donde está la de riego, con una base aparte para
+ganadería): se carga su cadena de conexión en `DATABASE_URL`. El SSL se
+resuelve solo según la dirección de la base (`server/db.js`), así que la misma
+configuración sirve para Neon, para Render y para un PostgreSQL local.
+
+Después del primer despliegue hay que correr una sola vez, desde la consola:
+
+```bash
+npm run migrate
+```
+
+```bash
+npm run seed
+```
+
+El destino final es el Azure App Service del CFI, igual que la app de riego;
+eso lo hace Sistemas y Tecnología.
 
 ## Lo que todavía falta
 
-- Solapas 10 a 12 (propuesta, impacto, seguimiento) y el nomenclador en pantalla.
 - Una foto por sitio de observación (panorámica y cercana a 45°, como pide el
   protocolo EOV). Por ahora las fotos van todas juntas en la solapa Fotos.
 - Planilla Excel de carga.

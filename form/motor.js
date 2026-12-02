@@ -7,6 +7,7 @@
 // ============================================================================
 
 const { SOLAPAS, REGLAS } = require('./definicion');
+const { INDICADORES_BASE } = require('./parametros');
 
 function has(v) {
   if (v === null || v === undefined) return false;
@@ -44,6 +45,7 @@ function valorInicial(campo) {
     case 'tablaFija': return {};
     case 'tablaDinamica': return [];
     case 'repetidor': return [];
+    case 'indicadores': return [];
     case 'archivo': return null;
     case 'contorno': return { archivo: null, puntos: [] };
     case 'sino': case 'sinoNc': case 'lista': return '';
@@ -59,9 +61,7 @@ function emptyData() {
     if (v !== undefined) d[campo.k] = v;
     if (campo.otro) d[campo.k + 'OtroDetalle'] = '';
   }, { soloVisibles: false });
-  // Bloques que no son campos del formulario pero viven en el mismo "data".
-  d.indicadores = [];
-  return d;
+  return normalizar(d);
 }
 
 // Diagnósticos guardados antes de agregar un campo nuevo no tienen esa clave:
@@ -77,8 +77,21 @@ function normalizar(d) {
     if (campo.tipo === 'tablaFija' && typeof d[campo.k] !== 'object') d[campo.k] = {};
     if (campo.tipo === 'contorno' && (typeof d[campo.k] !== 'object' || !d[campo.k])) d[campo.k] = { archivo: null, puntos: [] };
     if (campo.otro && d[campo.k + 'OtroDetalle'] === undefined) d[campo.k + 'OtroDetalle'] = '';
+    // La grilla de indicadores se siembra con la lista base, conservando lo
+    // ya cargado: así un indicador nuevo aparece en los diagnósticos viejos
+    // sin pisar los datos que ya tenían.
+    if (campo.tipo === 'indicadores') {
+      const previos = Array.isArray(d[campo.k]) ? d[campo.k] : [];
+      const base = INDICADORES_BASE.map((b) => {
+        const ya = previos.find((x) => x && x.indicador === b.indicador);
+        return ya ? Object.assign({ unidad: b.unidad }, ya) : { indicador: b.indicador, unidad: b.unidad, actual: '', proyectada: '', obs: '' };
+      });
+      // Indicadores cargados a mano que no están en la lista base van al final.
+      previos.filter((x) => x && x.indicador && !INDICADORES_BASE.some((b) => b.indicador === x.indicador))
+        .forEach((x) => base.push(x));
+      d[campo.k] = base;
+    }
   }, { soloVisibles: false });
-  if (!Array.isArray(d.indicadores)) d.indicadores = [];
   return d;
 }
 
@@ -99,6 +112,8 @@ function campoCompleto(campo, d) {
     return v && typeof v === 'object' && Object.values(v).some((x) => has(x));
   }
   if (campo.tipo === 'contorno') return has(v && v.archivo) || (v && (v.puntos || []).length >= 3);
+  // Al menos un indicador con la situación actual o la proyectada cargada.
+  if (campo.tipo === 'indicadores') return Array.isArray(v) && v.some((i) => has(i.actual) || has(i.proyectada));
   return has(v);
 }
 
@@ -198,6 +213,10 @@ function textoDe(campo, d) {
       return partes.join(' · ');
     }
     case 'archivo': return v.originalName || 'archivo adjunto';
+    case 'indicadores': {
+      const cargados = v.filter((i) => has(i.actual) || has(i.proyectada));
+      return cargados.length ? `${cargados.length} indicador${cargados.length > 1 ? 'es' : ''} cargado${cargados.length > 1 ? 's' : ''}` : '';
+    }
     case 'repetidor': {
       const nombres = v.map((it, i) => it[campo.campoTitulo || 'nombre'] || `${campo.etiquetaItem || 'ítem'} ${i + 1}`);
       return `${v.length} ${campo.etiquetaItem || 'ítem'}${v.length > 1 ? 's' : ''}: ${nombres.join(', ')}`;

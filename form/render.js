@@ -110,6 +110,11 @@ function renderCampo(c, d, ctx) {
     case 'numero':
       return envolver(`<input type="number" step="any" value="${esc(v)}" ${dis}${A('setCampo')}>`);
 
+    case 'fecha':
+      return envolver(`<input type="date" value="${esc(v)}" ${dis}${A('setCampo')}>`);
+
+    case 'indicadores': return envolver(grillaIndicadores(c, d));
+
     case 'calculado': {
       const calc = MOTOR.valorDe(c, d);
       return envolver(`<input type="text" value="${esc(calc ? calc + (c.unidad ? ' ' + c.unidad : '') : '—')}" disabled>`);
@@ -194,12 +199,25 @@ function tablaDinamica(c, d) {
   const filas = d[c.k] || [];
   const cuerpo = filas.map((f, i) => {
     const celdas = cols.map((col) => {
-      const attrs = ac('setFila', { k: c.k, i, c: col.k });
-      if (col.tipo === 'lista') {
-        return `<td><select ${dis}${attrs}>
-          <option value="">Elegir…</option>
-          ${(col.opciones || []).map((o) => `<option value="${esc(o)}" ${f[col.k] === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}
+      // Hay que redibujar al cambiar una columna dependiente (la subcategoría
+      // del nomenclador) y también la columna de la que esa depende (la
+      // categoría): si no, al elegir la categoría la subcategoría se queda
+      // vacía porque nadie recalcula sus opciones.
+      const dependiente = col.tipo === 'listaDependiente';
+      const mandaSobreOtra = cols.some((o) => o.depende === col.k);
+      const attrs = ac(dependiente || mandaSobreOtra ? 'setFilaYRedibujar' : 'setFila', { k: c.k, i, c: col.k });
+      if (col.tipo === 'lista' || dependiente) {
+        const opciones = dependiente
+          ? (col.opcionesPor ? col.opcionesPor(f[col.depende]) : [])
+          : (col.opciones || []);
+        const vacio = dependiente && !opciones.length;
+        return `<td><select ${dis || (vacio ? 'disabled' : '')}${attrs}>
+          <option value="">${vacio ? 'Elegí la categoría' : 'Elegir…'}</option>
+          ${opciones.map((o) => `<option value="${esc(o)}" ${f[col.k] === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}
         </select></td>`;
+      }
+      if (col.tipo === 'fecha') {
+        return `<td><input type="date" value="${esc(f[col.k])}" ${dis}${attrs}></td>`;
       }
       return `<td><input type="${col.tipo === 'numero' ? 'number' : 'text'}" step="any" value="${esc(f[col.k])}" ${dis}${attrs}></td>`;
     }).join('');
@@ -209,8 +227,34 @@ function tablaDinamica(c, d) {
   }).join('');
   const agregar = puedeEditar()
     ? `<button type="button" class="add-row-btn"${ac('agregarFila', { k: c.k })}><i class="ti ti-plus"></i> Agregar ${esc(c.etiquetaFila || 'fila')}</button>` : '';
+  let total = '';
+  if (c.totalColumna || c.totalProducto) {
+    const suma = filas.reduce((acc, f) => acc + (c.totalProducto
+      ? (Number(f[c.totalProducto[0]]) || 0) * (Number(f[c.totalProducto[1]]) || 0)
+      : (Number(f[c.totalColumna]) || 0)), 0);
+    if (suma) total = `<div class="hint" style="margin-top:4px"><b>${esc(c.totalEtiqueta || 'Total')}: ${plata(suma)}</b></div>`;
+  }
   return `<div class="table-scroll"><table><thead><tr>${cols.map((col) => `<th>${esc(col.label)}</th>`).join('')}${puedeEditar() ? '<th></th>' : ''}</tr></thead>
-    <tbody>${cuerpo || `<tr><td colspan="${cols.length + 1}" class="hint">Sin filas cargadas.</td></tr>`}</tbody></table></div>${agregar}`;
+    <tbody>${cuerpo || `<tr><td colspan="${cols.length + 1}" class="hint">Sin filas cargadas.</td></tr>`}</tbody></table></div>${total}${agregar}`;
+}
+
+const plata = (n) => '$ ' + Number(n || 0).toLocaleString('es-AR', { maximumFractionDigits: 0 });
+
+// Grilla de indicadores de impacto: una fila por indicador, con la situación
+// actual y la proyectada. Son los que después compara cada visita de
+// seguimiento, por eso la lista es fija y sale de parametros.js.
+function grillaIndicadores(c, d) {
+  const dis = puedeEditar() ? '' : 'disabled';
+  const filas = (d[c.k] || []).map((ind, i) => `<tr>
+    <td style="min-width:150px">${esc(ind.indicador)}</td>
+    <td style="white-space:nowrap">${esc(ind.unidad || '')}</td>
+    <td><input type="text" value="${esc(ind.actual)}" ${dis}${ac('setIndicador', { i, c: 'actual' })}></td>
+    <td><input type="text" value="${esc(ind.proyectada)}" ${dis}${ac('setIndicador', { i, c: 'proyectada' })}></td>
+    <td><input type="text" value="${esc(ind.obs)}" ${dis}${ac('setIndicador', { i, c: 'obs' })}></td>
+  </tr>`).join('');
+  return `<div class="table-scroll"><table>
+    <thead><tr><th>Indicador</th><th>Unidad</th><th>Actual</th><th>Proyectada</th><th>Observaciones</th></tr></thead>
+    <tbody>${filas}</tbody></table></div>`;
 }
 
 // Repetidor: una tarjeta por ítem, cada una con sus propios campos. Se usa
@@ -322,6 +366,6 @@ function areaHa(pts) {
 
 module.exports = {
   escH, esc, ac, despachador, setEditable, puedeEditar, rutaDe,
-  renderCampo, chip, tablaFija, tablaDinamica, repetidor, widgetArchivo, widgetContorno,
+  renderCampo, chip, tablaFija, tablaDinamica, repetidor, grillaIndicadores, widgetArchivo, widgetContorno,
   agruparEnFilas, panelAvisos, areaHa
 };

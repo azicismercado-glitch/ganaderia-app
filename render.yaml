@@ -1,0 +1,51 @@
+# Despliegue en Render. La base NO la crea este archivo: se usa la de Neon,
+# cargando DATABASE_URL a mano en el panel de Render (Environment).
+#
+# Pasos:
+#   1. En Neon, crear una base nueva para ganadería (aparte de la de riego).
+#   2. En Render: New > Blueprint, elegir este repositorio.
+#   3. Cargar las variables marcadas sync:false (Render las pide al crear).
+#   4. Una vez levantado, correr una sola vez, desde la consola de Render:
+#        npm run migrate   (crea las tablas)
+#        npm run seed      (crea los usuarios y muestra sus contraseñas)
+services:
+  - type: web
+    name: ganaderia-app
+    runtime: node
+    plan: free
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # Cadena de conexión de la base de Neon (incluye ?sslmode=require).
+      - key: DATABASE_URL
+        sync: false
+      # Clave de firma de las sesiones. Render genera una al azar.
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_EXPIRES_IN
+        value: 8h
+      # Dominios externos permitidos. Vacío = solo el propio dominio.
+      - key: ORIGENES_PERMITIDOS
+        value: ""
+      # Fotos y archivos adjuntos. Sin esto, la app anda pero no acepta
+      # adjuntos (el disco de Render se borra en cada despliegue).
+      - key: CLOUDINARY_URL
+        sync: false
+      # Correo (Brevo u otro SMTP). Sin esto, los avisos quedan guardados
+      # en la bandeja de la app pero no se envían.
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_SECURE
+        value: "false"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: SMTP_FROM
+        sync: false

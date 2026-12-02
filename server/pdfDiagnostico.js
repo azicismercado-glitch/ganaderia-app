@@ -157,6 +157,8 @@ function generarDiagnosticoPDF({ data, docStatus, signatures, visitas, validacio
             if (!has(valor)) continue;
             if (tituloGrupo) { s.sub(tituloGrupo); tituloGrupo = null; }
 
+            // Los indicadores tienen su propia sección más abajo.
+            if (campo.tipo === 'indicadores') continue;
             if (campo.tipo === 'repetidor') {
               // Un bloque por ítem (p. ej. cada sitio de observación), con
               // sus propios campos. Sale de la misma definición.
