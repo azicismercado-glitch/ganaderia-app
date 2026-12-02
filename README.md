@@ -75,6 +75,16 @@ npm run seed
 `seed` genera una contraseña al azar por usuario y la muestra **una sola vez**
 por consola. Cada usuario tiene que cambiarla en el primer ingreso.
 
+Para probar sin andar copiando claves al azar:
+
+```bash
+npm run claves-prueba
+```
+
+Deja a todos los usuarios con la contraseña `prueba1234` y sin pedir cambio.
+**Es solo para probar**: se niega a correr con `NODE_ENV=production`, y antes
+de publicar hay que volver a correr `npm run seed`.
+
 ```bash
 npm start
 ```

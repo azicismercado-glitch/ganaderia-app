@@ -8,6 +8,7 @@
     "dev": "nodemon server/index.js",
     "migrate": "node server/migrate.js",
     "seed": "node server/seed.js",
+    "claves-prueba": "node tools/claves-de-prueba.js",
     "test:local": "node tools/prueba-local.js"
   },
   "dependencies": {
