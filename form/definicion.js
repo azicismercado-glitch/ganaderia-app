@@ -41,8 +41,9 @@ const n = (v) => (String(v ?? '').trim() === '' ? 0 : Number(v) || 0);
 const haceCria = (d) => (d.actividad || []).some((a) => a === 'Cría' || a === 'Ciclo completo');
 const pastoreoRotativo = (d) => ['Rotativo', 'Rotativo intensivo (PRV)', 'Pastoreo planificado / manejo holístico'].includes(d.sistemaPastoreo);
 const tieneFuenteNatural = (d) => (d.fuentesAgua || []).some((f) => ['Río o arroyo', 'Laguna'].includes(f));
-// El módulo regenerativo (EOV) se activa desde la solapa Establecimiento y
-// agrega los indicadores del protocolo a cada sitio de observación.
+// El módulo regenerativo se activa desde la solapa Establecimiento y agrega
+// a cada sitio de observación los indicadores del Índice de Salud Ecológica
+// del estándar GRASS 6.0, el mismo que adoptó Córdoba.
 const esRegenerativo = (d) => d.regenerativo === 'Sí';
 const tieneAnalisisSuelo = (d) => d.analisisSuelo === 'Posee';
 
@@ -65,6 +66,32 @@ function cargaAnimal(d) {
   const ha = n(d.superficieGanadera);
   return ev && ha ? (ev / ha).toFixed(2) : '';
 }
+// --- Índice de Salud Ecológica por sitio (estándar GRASS 6.0) -----------
+// ISE 1 suma los 15 indicadores; ISE 2 le agrega la estructura. Son los que
+// usa Córdoba para leer la tendencia del campo.
+function iseSuma(item, conEstructura) {
+  if (!item) return null;
+  const inds = conEstructura ? P.ISE_INDICADORES.concat([P.ISE_ESTRUCTURA]) : P.ISE_INDICADORES;
+  let total = 0;
+  let cargados = 0;
+  for (const ind of inds) {
+    const pt = P.puntajeISE(item[ind.k]);
+    if (pt === null) continue;
+    total += pt;
+    cargados++;
+  }
+  return cargados ? total : null;
+}
+const ise1 = (d, item) => { const v = iseSuma(item, false); return v === null ? '' : String(v); };
+const ise2 = (d, item) => { const v = iseSuma(item, true); return v === null ? '' : String(v); };
+// Lectura del ISE 2 según los tramos del documento de Córdoba.
+function iseLectura(d, item) {
+  const v = iseSuma(item, true);
+  if (v === null) return '';
+  const tramo = P.ISE_INTERPRETACION.find((t) => v >= t.desde);
+  return tramo ? `${v} puntos — ${tramo.etiqueta}` : String(v);
+}
+
 // Porcentaje del proyecto que queda como reserva sin ganado (referencia MBGI: 10 %).
 function pctReserva(d) {
   const total = n(d.superficieTotal);
@@ -136,8 +163,8 @@ const SOLAPAS = [
         campos: [
           { k: 'monteNativo', label: '¿Tiene monte nativo?', tipo: 'sino', firma: true,
             hint: 'Si la respuesta es Sí, se habilita la solapa "Monte nativo y biodiversidad".' },
-          { k: 'regenerativo', label: '¿El establecimiento aplica o busca manejo regenerativo / certificación EOV?', tipo: 'sino',
-            hint: 'Si la respuesta es Sí, la solapa "Suelo y vegetación" pide además los indicadores del protocolo EOV.' },
+          { k: 'regenerativo', label: '¿El establecimiento aplica o busca manejo regenerativo?', tipo: 'sino',
+            hint: 'Si la respuesta es Sí, la solapa "Suelo y vegetación" pide además, en cada sitio, los 16 indicadores del Índice de Salud Ecológica del estándar GRASS 6.0 (el que usa Córdoba).' },
           { k: 'obsEstablecimiento', label: 'Observaciones', tipo: 'textoLargo' }
         ]
       }
@@ -299,39 +326,49 @@ const SOLAPAS = [
               { k: 'ambiente', label: 'Ambiente', tipo: 'texto', fila: 2 },
               { k: 'coordenadas', label: 'Coordenadas', tipo: 'coordenadas' },
 
-              { k: 'sueloDesnudo', label: 'Suelo desnudo', tipo: 'lista', firma: true,
+              { k: 'sueloDesnudo', label: 'Suelo desnudo', tipo: 'lista', firma: true, cuando: (d) => !esRegenerativo(d),
                 opciones: ['< 10 %', '10-30 %', '30-60 %', '> 60 %'] },
-              { k: 'mantillo', label: 'Mantillo', tipo: 'lista',
+              { k: 'mantillo', label: 'Mantillo', tipo: 'lista', cuando: (d) => !esRegenerativo(d),
                 opciones: ['Abundante e incorporándose', 'Escaso', 'Ausente'] },
-              { k: 'encostramiento', label: 'Encostramiento', tipo: 'lista', opciones: ['No', 'Leve', 'Marcado'] },
-              { k: 'erosionHidrica', label: 'Erosión hídrica', tipo: 'lista', opciones: GRADO_EROSION },
-              { k: 'erosionEolica', label: 'Erosión eólica', tipo: 'lista', opciones: GRADO_EROSION },
-              { k: 'descomposicionBostas', label: 'Descomposición de bostas', tipo: 'lista',
+              { k: 'encostramiento', label: 'Encostramiento', tipo: 'lista', opciones: ['No', 'Leve', 'Marcado'], cuando: (d) => !esRegenerativo(d) },
+              { k: 'erosionHidrica', label: 'Erosión hídrica', tipo: 'lista', opciones: GRADO_EROSION, cuando: (d) => !esRegenerativo(d) },
+              { k: 'erosionEolica', label: 'Erosión eólica', tipo: 'lista', opciones: GRADO_EROSION, cuando: (d) => !esRegenerativo(d) },
+              { k: 'descomposicionBostas', label: 'Descomposición de bostas', tipo: 'lista', cuando: (d) => !esRegenerativo(d),
                 opciones: ['Rápida (bostas incorporadas)', 'Lenta', 'No se degradan'] },
-              { k: 'gruposFuncionales', label: 'Grupos funcionales presentes', tipo: 'multi',
+              { k: 'gruposFuncionales', label: 'Grupos funcionales presentes', tipo: 'multi', cuando: (d) => !esRegenerativo(d),
                 opciones: ['Gramíneas perennes estivales', 'Gramíneas perennes invernales',
                   'Leguminosas y hierbas', 'Arbustivas', 'Árboles'] },
 
-              // --- módulo regenerativo (EOV): sólo si el establecimiento lo pidió ---
-              { k: 'notaEov', tipo: 'nota', cuando: esRegenerativo,
-                label: 'Monitoreo EOV de corto plazo. La escala oficial de Savory / Ovis 21 no está disponible: por ahora se valora de 1 a 5 (a confirmar con el área técnica).' },
-              { k: 'eovCanopeo', label: 'Cobertura viva (canopeo)', tipo: 'lista', opciones: ESCALA_5, cuando: esRegenerativo, fila: 2 },
-              { k: 'eovOrganismos', label: 'Organismos vivos y microfauna', tipo: 'lista', opciones: ESCALA_5, cuando: esRegenerativo, fila: 2 },
-              { k: 'eovGramEstivales', label: 'Vigor de gramíneas perennes estivales', tipo: 'lista', opciones: ESCALA_5, cuando: esRegenerativo, fila: 2 },
-              { k: 'eovGramInvernales', label: 'Vigor de gramíneas perennes invernales', tipo: 'lista', opciones: ESCALA_5, cuando: esRegenerativo, fila: 2 },
-              { k: 'eovReproduccion', label: 'Reproducción de gramíneas perennes', tipo: 'lista', opciones: ESCALA_5, cuando: esRegenerativo, fila: 2 },
-              { k: 'eovLeguminosas', label: 'Leguminosas y hierbas', tipo: 'lista', opciones: ESCALA_5, cuando: esRegenerativo, fila: 2 },
-              { k: 'eovLenosas', label: 'Árboles y arbustos', tipo: 'lista', opciones: ESCALA_5, cuando: esRegenerativo, fila: 2 },
-              { k: 'eovDeseables', label: 'Especies contextualmente deseables', tipo: 'lista', opciones: ESCALA_5, cuando: esRegenerativo, fila: 2 },
-              { k: 'eovIndeseables', label: 'Especies contextualmente indeseables', tipo: 'lista', opciones: ESCALA_5, cuando: esRegenerativo, fila: 2 },
-              { k: 'eovIncorporacionMantillo', label: 'Incorporación de mantillo', tipo: 'lista', opciones: ESCALA_5, cuando: esRegenerativo, fila: 2 },
+              // --- módulo regenerativo: Índice de Salud Ecológica (GRASS 6.0) ---
+              { k: 'notaIse', tipo: 'nota', cuando: esRegenerativo,
+                label: 'Monitoreo según el estándar GRASS 6.0 (Borelli et al. 2025; Ovis 21, Escuela de Regeneración y RUUTS), el mismo que adoptó Córdoba. En cada indicador, 1 es la mejor condición; al lado de cada opción está el puntaje que aporta al índice.' },
+              { k: 'biomasa', label: 'Biomasa disponible', tipo: 'numero', unidad: 'kg MS/ha', fila: 2, cuando: esRegenerativo },
+              { k: 'calidadForraje', label: 'Calidad del forraje', tipo: 'lista', opciones: ['1', '2', '3', '4', '5'], fila: 2,
+                cuando: esRegenerativo, hint: '1 es la mejor calidad.' },
+              { k: 'patronUso', label: 'Patrón de uso', tipo: 'lista', opciones: P.PATRON_USO, fila: 2, cuando: esRegenerativo },
+              { k: 'intensidadUso', label: 'Intensidad de uso', tipo: 'lista', opciones: P.INTENSIDAD_USO, fila: 2, cuando: esRegenerativo },
 
-              { k: 'notaCiclos', tipo: 'nota', cuando: esRegenerativo,
-                label: 'Funcionamiento del paisaje por ciclo ecosistémico.' },
-              { k: 'cicloAgua', label: 'Ciclo del agua', tipo: 'lista', opciones: ESCALA_5, cuando: esRegenerativo, fila: 2 },
-              { k: 'cicloMinerales', label: 'Ciclo de minerales', tipo: 'lista', opciones: ESCALA_5, cuando: esRegenerativo, fila: 2 },
-              { k: 'cicloEnergia', label: 'Flujo de energía', tipo: 'lista', opciones: ESCALA_5, cuando: esRegenerativo, fila: 2 },
-              { k: 'cicloComunidades', label: 'Dinámica de comunidades', tipo: 'lista', opciones: ESCALA_5, cuando: esRegenerativo, fila: 2 },
+              { k: 'iseCanopeo', label: 'Abundancia del canopeo vivo', tipo: 'lista', opciones: P.opcionesISE(P.ISE_INDICADORES[0]), fila: 2, cuando: esRegenerativo },
+              { k: 'iseOrganismos', label: 'Organismos vivos y microfauna', tipo: 'lista', opciones: P.opcionesISE(P.ISE_INDICADORES[1]), fila: 2, cuando: esRegenerativo },
+              { k: 'iseGf1', label: 'GF1 — Pastos perennes de verano', tipo: 'lista', opciones: P.opcionesISE(P.ISE_INDICADORES[2]), fila: 2, cuando: esRegenerativo },
+              { k: 'iseGf2', label: 'GF2 — Pastos perennes de invierno', tipo: 'lista', opciones: P.opcionesISE(P.ISE_INDICADORES[3]), fila: 2, cuando: esRegenerativo },
+              { k: 'iseGf3', label: 'GF3 — Hierbas y leguminosas', tipo: 'lista', opciones: P.opcionesISE(P.ISE_INDICADORES[4]), fila: 2, cuando: esRegenerativo },
+              { k: 'iseGf4', label: 'GF4 — Árboles y arbustos', tipo: 'lista', opciones: P.opcionesISE(P.ISE_INDICADORES[5]), fila: 2, cuando: esRegenerativo },
+              { k: 'iseDeseables', label: 'Especies raras contextualmente deseables', tipo: 'lista', opciones: P.opcionesISE(P.ISE_INDICADORES[6]), fila: 2, cuando: esRegenerativo },
+              { k: 'iseIndeseables', label: 'Especies contextualmente indeseables', tipo: 'lista', opciones: P.opcionesISE(P.ISE_INDICADORES[7]), fila: 2, cuando: esRegenerativo },
+              { k: 'iseMantillo', label: 'Mantillo (cobertura)', tipo: 'lista', opciones: P.opcionesISE(P.ISE_INDICADORES[8]), fila: 2, cuando: esRegenerativo },
+              { k: 'iseIncorpMantillo', label: 'Incorporación del mantillo', tipo: 'lista', opciones: P.opcionesISE(P.ISE_INDICADORES[9]), fila: 2, cuando: esRegenerativo },
+              { k: 'iseBostas', label: 'Descomposición de bostas', tipo: 'lista', opciones: P.opcionesISE(P.ISE_INDICADORES[10]), fila: 2, cuando: esRegenerativo },
+              { k: 'iseSueloDesnudo', label: 'Suelo desnudo (puntaje)', tipo: 'lista', opciones: P.opcionesISE(P.ISE_INDICADORES[11]), fila: 2, cuando: esRegenerativo, firma: true },
+              { k: 'iseEncostramiento', label: 'Encostramiento (puntaje)', tipo: 'lista', opciones: P.opcionesISE(P.ISE_INDICADORES[12]), fila: 2, cuando: esRegenerativo },
+              { k: 'iseErosionEolica', label: 'Erosión eólica (puntaje)', tipo: 'lista', opciones: P.opcionesISE(P.ISE_INDICADORES[13]), fila: 2, cuando: esRegenerativo },
+              { k: 'iseErosionHidrica', label: 'Erosión hídrica (puntaje)', tipo: 'lista', opciones: P.opcionesISE(P.ISE_INDICADORES[14]), fila: 2, cuando: esRegenerativo },
+              { k: 'iseEstructura', label: 'Estructura', tipo: 'lista', opciones: P.opcionesISE(P.ISE_ESTRUCTURA), fila: 2, cuando: esRegenerativo },
+
+              { k: 'ise1', label: 'Índice de Salud Ecológica 1', tipo: 'calculado', calc: ise1, unidad: 'puntos', fila: 2, cuando: esRegenerativo },
+              { k: 'ise2', label: 'Índice de Salud Ecológica 2', tipo: 'calculado', calc: ise2, unidad: 'puntos', fila: 2, cuando: esRegenerativo },
+              { k: 'iseLectura', label: 'Lectura del índice', tipo: 'calculado', calc: iseLectura, cuando: esRegenerativo,
+                hint: 'Tramos del documento de Córdoba: más de 60 campo regenerado; 30 a 60 leve a moderadamente por debajo; 0 a 30 moderadamente alejado; por debajo de 0, campo en degradación.' },
 
               { k: 'esLargoPlazo', label: '¿Es un sitio fijo de largo plazo?', tipo: 'sino', cuando: esRegenerativo,
                 hint: 'Los sitios de largo plazo se vuelven a medir cada 5 años, siempre en el mismo punto GPS.' },
@@ -388,12 +425,15 @@ const SOLAPAS = [
             opciones: ['Aprobado', 'En trámite', 'No tiene'] },
           { k: 'supSilvopastoril', label: 'Superficie bajo uso silvopastoril', tipo: 'numero', unidad: 'ha', fila: 2 },
           { k: 'coberturaCopas', label: 'Cobertura de copas estimada', tipo: 'numero', unidad: '%', fila: 2,
-            hint: 'Referencia chaqueña: mínimo 30 % o 140 árboles/ha (a confirmar).' }
+            hint: 'La norma nacional no fija un mínimo de cobertura de copas: dice que el umbral "deberá definirse regionalmente". La referencia chaqueña de 30 % o 140 árboles/ha sale de la propuesta de Salta ante el CFA, no de la Resolución Conjunta 2/2022.' }
         ]
       },
       {
         titulo: 'Conservación dentro del predio',
         campos: [
+          { k: 'coberturaArbustiva', label: 'Cobertura arbustiva remanente tras la intervención', tipo: 'numero', unidad: '%',
+            cuando: (d) => d.rolado === 'Sí',
+            hint: 'La Resolución Conjunta 2/2022 exige conservar al menos el 30 % de la cobertura arbustiva por hectárea de bosque nativo intervenida. Es el único valor numérico que fija la norma nacional.' },
           { k: 'regeneracionLenosas', label: 'Regeneración de leñosas (renovales)', tipo: 'lista',
             opciones: ['Abundante', 'Escasa', 'No se observa'] },
           { k: 'areaReserva', label: 'Área de reserva sin ganado', tipo: 'numero', unidad: 'ha', fila: 2 },
@@ -719,7 +759,7 @@ const REGLAS = [
 
   { nivel: 'aviso',
     cuando: (d) => n(d.salesTotales) > P.UMBRALES_AGUA.salesTotales.limite,
-    mensaje: (d) => `Las sales totales (${d.salesTotales} g/L) superan el límite de referencia de ${P.UMBRALES_AGUA.salesTotales.limite} g/L para bovinos de carne. Umbral provisorio.` },
+    mensaje: (d) => `Las sales totales (${d.salesTotales} g/L) superan el máximo de tolerancia de ${P.UMBRALES_AGUA.salesTotales.limite} g/L (INTA, adaptado del NRC 2016). Se toleran valores mayores solo si predomina el cloruro de sodio y no hay exceso de sulfatos ni magnesio.` },
 
   // --- monte nativo (Ley 26.331 / MBGI) ---
   // Las reglas de monte solo corren si el predio DECLARÓ monte nativo: si no,
@@ -742,28 +782,35 @@ const REGLAS = [
     cuando: (d) => d.monteNativo === 'Sí' && d.planManejo === 'No tiene',
     mensaje: 'El predio tiene monte nativo y no cuenta con plan de manejo aprobado (Ley 26.331 / MBGI).' },
 
+  // Único umbral de la norma nacional (Resolución Conjunta 2/2022).
+  { nivel: 'aviso',
+    cuando: (d) => d.monteNativo === 'Sí' && d.rolado === 'Sí' && n(d.coberturaArbustiva) > 0
+      && n(d.coberturaArbustiva) < P.REFERENCIAS_MBGI_NACIONAL.coberturaArbustivaMinPct,
+    mensaje: (d) => `La cobertura arbustiva remanente (${d.coberturaArbustiva} %) está por debajo del ${P.REFERENCIAS_MBGI_NACIONAL.coberturaArbustivaMinPct} % que exige la Resolución Conjunta 2/2022 por hectárea de bosque nativo intervenida.`,
+    destacar: true },
+
   { nivel: 'aviso',
     cuando: (d) => {
       if (d.monteNativo !== 'Sí') return false;
       const chaco = String(d.ecorregion || '').startsWith('Chaco');
       return chaco && n(d.coberturaCopas) > 0 && n(d.coberturaCopas) < P.REFERENCIAS_MBGI.coberturaCopasChaquenaPct;
     },
-    mensaje: (d) => `La cobertura de copas declarada (${d.coberturaCopas} %) está por debajo de la referencia chaqueña de ${P.REFERENCIAS_MBGI.coberturaCopasChaquenaPct} % o ${P.REFERENCIAS_MBGI.arbolesPorHaChaquena} árboles/ha. Referencia a confirmar.` },
+    mensaje: (d) => `La cobertura de copas declarada (${d.coberturaCopas} %) está por debajo de ${P.REFERENCIAS_MBGI.coberturaCopasChaquenaPct} % o ${P.REFERENCIAS_MBGI.arbolesPorHaChaquena} árboles/ha. Esa referencia sale de la propuesta de Salta ante el CFA, no de la norma nacional, que deja el umbral librado a cada provincia.` },
 
   { nivel: 'aviso',
     cuando: (d) => {
       const pct = Number(pctReserva(d)) || 0;
       return d.monteNativo === 'Sí' && n(d.areaReserva) > 0 && pct < P.REFERENCIAS_MBGI.reservaForestalPct;
     },
-    mensaje: (d) => `La reserva sin ganado es el ${pctReserva(d)} % de la superficie total, por debajo de la referencia MBGI del ${P.REFERENCIAS_MBGI.reservaForestalPct} %. Referencia a confirmar.` },
+    mensaje: (d) => `La reserva sin ganado es el ${pctReserva(d)} % de la superficie total. La norma nacional usa el ${P.REFERENCIAS_MBGI_NACIONAL.conservacionBiodiversidadPct} % como umbral por debajo del cual hay que conservar más cobertura arbustiva.` },
 
   { nivel: 'aviso',
     cuando: (d) => d.monteNativo === 'Sí' && (Number(pctBancoForrajero(d)) || 0) > P.REFERENCIAS_MBGI.bancoForrajeroPctAmarillo,
-    mensaje: (d) => `El banco forrajero ocupa el ${pctBancoForrajero(d)} % del área amarilla, por encima de la referencia MBGI del ${P.REFERENCIAS_MBGI.bancoForrajeroPctAmarillo} %. Referencia a confirmar.` },
+    mensaje: (d) => `El banco forrajero ocupa el ${pctBancoForrajero(d)} % del área amarilla, por encima del ${P.REFERENCIAS_MBGI.bancoForrajeroPctAmarillo} % de la propuesta de Salta ante el CFA. La norma nacional no fija este límite.` },
 
   { nivel: 'aviso',
     cuando: (d) => n(d.superficieTotal) > P.REFERENCIAS_MBGI.declaracionJuradaHastaHa && d.monteNativo === 'Sí',
-    mensaje: `Por encima de ${P.REFERENCIAS_MBGI.declaracionJuradaHastaHa} ha, la propuesta MBGI pide estudio de impacto ambiental y social, no declaración jurada. A confirmar según la norma vigente en la provincia.` },
+    mensaje: `Por encima de ${P.REFERENCIAS_MBGI.declaracionJuradaHastaHa} ha, la propuesta de Salta ante el CFA pide estudio de impacto ambiental y social en vez de declaración jurada. No está en la norma nacional: confirmar qué rige en la provincia.` },
 
   // --- bienestar animal y sanidad ---
   { nivel: 'aviso',
@@ -786,7 +833,7 @@ const REGLAS = [
 
   { nivel: 'aviso',
     cuando: (d) => n(d.arsenico) > P.UMBRALES_AGUA.arsenico.limite,
-    mensaje: (d) => `El arsénico (${d.arsenico} mg/L) supera el límite de referencia de ${P.UMBRALES_AGUA.arsenico.limite} mg/L. Umbral provisorio.` }
+    mensaje: (d) => `El arsénico (${d.arsenico} mg/L) supera la concentración máxima de ${P.UMBRALES_AGUA.arsenico.limite} mg/L para bovinos (INTA). El arsénico se acumula en el organismo y provoca intoxicación crónica.` }
 ];
 
 module.exports = {

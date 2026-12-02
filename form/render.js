@@ -116,7 +116,7 @@ function renderCampo(c, d, ctx) {
     case 'indicadores': return envolver(grillaIndicadores(c, d));
 
     case 'calculado': {
-      const calc = MOTOR.valorDe(c, d);
+      const calc = MOTOR.valorDe(c, d, ctx && ctx.item);
       return envolver(`<input type="text" value="${esc(calc ? calc + (c.unidad ? ' ' + c.unidad : '') : '—')}" disabled>`);
     }
 

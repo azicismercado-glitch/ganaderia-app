@@ -96,9 +96,11 @@ function normalizar(d) {
 }
 
 // --- valor cargado de un campo (incluye calculados) ------------------------
-function valorDe(campo, d) {
-  if (campo.tipo === 'calculado') return campo.calc ? campo.calc(d) : '';
-  return d[campo.k];
+// "item" se pasa cuando el campo vive dentro de un repetidor: así un campo
+// calculado puede operar sobre su propio sitio y no sobre todo el formulario.
+function valorDe(campo, d, item) {
+  if (campo.tipo === 'calculado') return campo.calc ? campo.calc(d, item) : '';
+  return item ? item[campo.k] : d[campo.k];
 }
 
 // Un campo obligatorio está "completo" si tiene algo cargado. Para tablas,

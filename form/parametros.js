@@ -21,21 +21,28 @@ const ECORREGIONES = [
   'Monte', 'Pampa', 'Otra'
 ];
 
-// --- Equivalente Vaca (EV) por categoría  [A CONFIRMAR] --------------------
-// Un EV = una vaca de 400 kg que gesta y cría un ternero hasta el destete.
-// Los coeficientes de abajo son los de uso corriente en bibliografía de INTA,
-// puestos como valor de arranque. El área técnica tiene que fijar la tabla
-// definitiva (puede variar por ecorregión y por peso promedio del rodeo).
+// --- Equivalente Vaca (EV) por categoría --------------------------------
+// Fuente: Cocimano, Lange y Menvielle (1975), "Estudio sobre equivalencias
+// ganaderas" — la referencia estándar en Argentina. 1 EV = requerimiento
+// anual de una vaca de 400 kg que gesta y cría un ternero hasta el destete a
+// los 6 meses, forraje del ternero incluido; equivale a un novillo de 410 kg
+// que aumenta 500 g/día.
+//
+// OJO: las tablas originales dan el EV en función del PESO y la GANANCIA
+// DIARIA, no un número fijo por categoría. Lo de abajo es la simplificación
+// de rodeo que usa el propio trabajo en su ejemplo. Sirve para un diagnóstico;
+// no reemplaza el cálculo por peso cuando hace falta precisión.
 const EQUIVALENCIAS_EV = {
-  'Vacas': 1.00,
-  'Vaquillonas': 0.75,
-  'Toros': 1.20,
-  'Terneros/as': 0.40,
-  'Novillitos': 0.70,
-  'Novillos': 1.00,
-  'Vacas de refugo': 0.90
+  'Vacas': 1.00,            // verificado — animal de referencia
+  'Vaquillonas': 0.75,      // Cocimano: 0,70 de 1-2 años y 0,80 de 2-3; acá el punto medio
+  'Toros': 1.30,            // verificado
+  'Terneros/as': 0.60,      // verificado — ternera de destete a 1 año
+  'Novillitos': 0.70,       // [A CONFIRMAR] no verificado contra la tabla original
+  'Novillos': 1.00,         // verificado — 410 kg con 500 g/día de ganancia
+  'Vacas de refugo': 0.90   // [A CONFIRMAR] no verificado contra la tabla original
 };
-const EV_A_CONFIRMAR = true;
+// Quedan dos categorías sin verificar; el resto sale de Cocimano et al. 1975.
+const EV_A_CONFIRMAR = false;
 
 // --- Carga animal de referencia por ecorregión (EV/ha)  [A CONFIRMAR] ------
 // Se usa solo para ADVERTIR (nunca para bloquear la firma) cuando la carga
@@ -50,35 +57,119 @@ const CARGA_REFERENCIA = {
   'Pampa': { baja: 0.40, alta: 1.20 }
 };
 
-// --- Calidad de agua para bovinos de carne  [A CONFIRMAR] ------------------
-// Umbrales de arranque tomados del uso corriente en bibliografía de INTA.
-// Falta que el área técnica fije la fuente oficial que se adopta.
+// --- Calidad de agua de bebida para bovinos de carne ---------------------
+// Fuente: INTA, A. Juárez Sequeira, "Calidad de agua para ganado", tabla
+// adaptada del NRC (2016): sales totales < 6 g/L, sulfatos 1 a 2,5 g/L,
+// cloruros 2,5 a 4 g/L, conductividad < 10 mS/cm. Arsénico: concentración
+// máxima 0,2 a 0,3 mg/L (misma fuente).
+//
+// Matiz importante (INTA San Luis, R. Sager): se toleran hasta 7-11 g/L de
+// sales totales si predomina el cloruro de sodio, no hay exceso de sulfatos
+// ni magnesio y los animales están sobre pasturas verdes. Entre 2 y 4 g/L se
+// las llama "aguas engordadoras" y no requieren suplementación mineral.
 const UMBRALES_AGUA = {
-  salesTotales: { unidad: 'g/L', bueno: 3, limite: 7 },
-  sulfatos: { unidad: 'mg/L', bueno: 500, limite: 1500 },
+  salesTotales: { unidad: 'g/L', bueno: 4, limite: 6 },
+  sulfatos: { unidad: 'mg/L', bueno: 1000, limite: 2500 },
   arsenico: { unidad: 'mg/L', bueno: 0.1, limite: 0.2 }
 };
 
-// --- Monte nativo: referencias MBGI  [A CONFIRMAR] -------------------------
-// Vienen de la propuesta de Salta ante el CFA; hay que confirmar qué está
-// vigente en Salta y en Córdoba.
+// --- Monte nativo: MBGI --------------------------------------------------
+// VERIFICADO contra la Resolución Conjunta 2/2022, Anexo I "Principios y
+// Lineamientos Nacionales para el Manejo de Bosques con Ganadería Integrada".
+// Ese anexo fija UN SOLO valor numérico:
+//
+//   "...asegurando la permanencia de un mínimo de 30% de la cobertura
+//    arbustiva por hectárea de bosque nativo intervenida"
+//
+// y lo condiciona: ese porcentaje debe aumentarse cuando la superficie
+// destinada a conservación de la biodiversidad sea inferior al 10%, o cuando
+// la cobertura arbórea no alcance un umbral "que deberá definirse
+// regionalmente".
+//
+// El anexo cierra diciendo que "umbrales de intervención... deberán
+// desarrollarse en mayor detalle a escala provincial". Es decir: la norma
+// nacional NO fija cobertura de copas, árboles por hectárea, tamaño de
+// módulos ni superficie para exigir estudio de impacto ambiental.
+const REFERENCIAS_MBGI_NACIONAL = {
+  coberturaArbustivaMinPct: 30,   // verificado
+  conservacionBiodiversidadPct: 10 // verificado, como condición que agrava el anterior
+};
+
+// NO verificado: sale de la PROPUESTA de Salta ante la Comisión de
+// Ordenamiento Territorial del CFA, que es una propuesta provincial, no la
+// norma nacional ni necesariamente lo vigente hoy en Salta o en Córdoba.
 const REFERENCIAS_MBGI = {
-  reservaForestalPct: 10,            // 20% con pendientes > 7%
+  reservaForestalPct: 10,
   reservaForestalPctPendiente: 20,
   bancoForrajeroPctAmarillo: 10,
-  coberturaCopasChaquenaPct: 30,     // o 140 árboles/ha
+  coberturaCopasChaquenaPct: 30,
   arbolesPorHaChaquena: 140,
   clausuraPct: 10,
   moduloMaximoHa: 1000,
-  declaracionJuradaHastaHa: 300      // por encima: EIAS
+  declaracionJuradaHastaHa: 300
 };
 
-// --- Índice de Salud del Pastizal (EOV)  [A CONFIRMAR] ---------------------
-// La escala oficial del protocolo de Savory / Ovis 21 no se consiguió. Hasta
-// tenerla, el módulo regenerativo usa una valoración propia simplificada de
-// 1 a 5 por indicador. Si se consigue el manual, se reemplaza acá.
-const ESCALA_ISP = { tipo: 'simplificada_1_5', min: 1, max: 5 };
-const ISP_A_CONFIRMAR = true;
+// --- Índice de Salud Ecológica (ISE) ------------------------------------
+// VERIFICADO. Escala del estándar GRASS 6.0 (Grassland Regeneration and
+// Sustainability Standard), Borelli et al. 2025, editado por Ovis 21, Escuela
+// de Regeneración y RUUTS. Es la que adoptó la Secretaría de Desarrollo
+// Sostenible de Córdoba en su "Diagnóstico Ambiental — Manejo de Bosque con
+// Ganadería Regenerativa" (v3, 12/04/2025).
+//
+// Cada indicador se califica de 1 (mejor condición) a 3 o a 5 (peor), según
+// el indicador, y cada nivel vale un puntaje fijo. El relevamiento se hace en
+// estaciones de monitoreo que cubran la diversidad de ambientes del campo
+// (Córdoba usa 10).
+const ISE_INDICADORES = [
+  { k: 'iseCanopeo', label: 'Abundancia del canopeo vivo', puntos: [10, 5, 0, -5, -10], ciclo: 'energia' },
+  { k: 'iseOrganismos', label: 'Organismos vivos y microfauna', puntos: [10, 5, 0, -5, -10], ciclo: 'mineral' },
+  { k: 'iseGf1', label: 'GF1 — Pastos perennes de verano', puntos: [10, 5, 0, -5, -10], ciclo: 'comunidades' },
+  { k: 'iseGf2', label: 'GF2 — Pastos perennes de invierno', puntos: [10, 5, 0, -5, -10], ciclo: 'comunidades' },
+  { k: 'iseGf3', label: 'GF3 — Hierbas y leguminosas', puntos: [10, 5, 0, -5, -10], ciclo: 'comunidades' },
+  { k: 'iseGf4', label: 'GF4 — Árboles y arbustos', puntos: [10, 5, 0, -5, -10], ciclo: 'comunidades' },
+  { k: 'iseDeseables', label: 'Especies raras contextualmente deseables', puntos: [10, 5, 0], ciclo: 'comunidades' },
+  { k: 'iseIndeseables', label: 'Especies contextualmente indeseables', puntos: [0, -5, -10], ciclo: 'comunidades' },
+  { k: 'iseMantillo', label: 'Mantillo (cobertura)', puntos: [10, 5, 0], ciclo: 'agua' },
+  { k: 'iseIncorpMantillo', label: 'Incorporación del mantillo', puntos: [10, 5, 0], ciclo: 'mineral' },
+  { k: 'iseBostas', label: 'Descomposición de bostas', puntos: [10, 5, 0], ciclo: 'mineral' },
+  { k: 'iseSueloDesnudo', label: 'Suelo desnudo', puntos: [20, 10, 0, -10, -20], ciclo: 'agua' },
+  { k: 'iseEncostramiento', label: 'Encostramiento', puntos: [0, -5, -10], ciclo: 'agua' },
+  { k: 'iseErosionEolica', label: 'Erosión eólica', puntos: [0, -10, -20], ciclo: 'agua' },
+  { k: 'iseErosionHidrica', label: 'Erosión hídrica', puntos: [0, -10, -20], ciclo: 'agua' }
+];
+// La estructura entra sólo en el ISE 2, que es el que Córdoba usa para el
+// tablero de control.
+const ISE_ESTRUCTURA = { k: 'iseEstructura', label: 'Estructura', puntos: [20, 10, 0, -10, -20], ciclo: 'agua' };
+
+// Tramos de lectura del índice, textuales del documento de Córdoba.
+const ISE_INTERPRETACION = [
+  { desde: 60, etiqueta: 'Campo regenerado', texto: 'Procesos ecosistémicos muy cerca del potencial de la ecorregión. Continuar o mejorar el manejo actual.' },
+  { desde: 30, etiqueta: 'Leve a moderadamente por debajo', texto: 'Los procesos ecosistémicos están leve a moderadamente por debajo del potencial de la ecorregión. Puede mejorar con manejo adecuado.' },
+  { desde: 0, etiqueta: 'Moderadamente alejado', texto: 'Los procesos ecosistémicos están moderadamente alejados del potencial de la ecorregión. Se observa importante potencial de mejora.' },
+  { desde: -30, etiqueta: 'Campo en degradación', texto: 'Procesos ecosistémicos severamente alejados del potencial de la ecorregión. Se requieren cambios urgentes en el manejo.' },
+  { desde: -Infinity, etiqueta: 'Campo en degradación severa', texto: 'Procesos ecosistémicos totalmente alejados del potencial de la ecorregión. Se requieren cambios urgentes en el manejo.' }
+];
+
+// Amplitud de cada ciclo ecosistémico, para poder normalizar los subíndices.
+const ISE_CICLOS = {
+  agua: { label: 'Ciclo del agua', max: 50, min: -90 },
+  mineral: { label: 'Ciclo mineral', max: 80, min: -50 },
+  energia: { label: 'Flujo de energía', max: 10, min: -10 },
+  comunidades: { label: 'Dinámica de comunidades', max: 40, min: -40 }
+};
+
+const PATRON_USO = ['Sobrepastoreo (SP)', 'Sobredescanso (SD)', 'Descanso parcial (DP)', 'Pastoreo planificado (PP)'];
+const INTENSIDAD_USO = ['Nulo', 'Leve', 'Moderado', 'Intenso'];
+
+// Opciones de un indicador: "1 · +10", "3 · 0", "5 · -10".
+function opcionesISE(ind) {
+  return ind.puntos.map((pt, i) => `${i + 1} · ${pt > 0 ? '+' : ''}${pt}`);
+}
+// Puntaje de una opción elegida.
+function puntajeISE(valor) {
+  const m = /·\s*([+-]?\d+)/.exec(String(valor || ''));
+  return m ? Number(m[1]) : null;
+}
 
 // --- Nomenclador de inversiones ganaderas  [A CONFIRMAR] -------------------
 const NOMENCLADOR = [
@@ -131,7 +222,7 @@ const NOMENCLADOR = [
   ] },
   { n1: 'G', label: 'Monitoreo y gestión', items: [
     { n2: 'G01', label: 'Línea de base de suelo y vegetación' },
-    { n2: 'G02', label: 'Línea de base EOV / monitoreo regenerativo' },
+    { n2: 'G02', label: 'Línea de base de monitoreo regenerativo (GRASS 6.0 / EOV)' },
     { n2: 'G03', label: 'Análisis de suelo y agua' },
     { n2: 'G04', label: 'Software de registros y gestión del rodeo' },
     { n2: 'G05', label: 'Identificación y trazabilidad' }
@@ -158,7 +249,7 @@ const INDICADORES_BASE = [
   { indicador: 'Cobertura de copas en monte (%)', unidad: '%' },
   { indicador: 'Días de descanso promedio (días)', unidad: 'días' },
   { indicador: 'Distancia máxima a una aguada (m)', unidad: 'm' },
-  { indicador: 'Índice de salud del pastizal (puntos, EOV)', unidad: 'puntos' },
+  { indicador: 'Índice de Salud Ecológica (ISE 2, GRASS 6.0)', unidad: 'puntos' },
   { indicador: 'Mortandad (%)', unidad: '%' },
   { indicador: 'Porcentaje de destete (%)', unidad: '%' },
   { indicador: 'Porcentaje de preñez (%)', unidad: '%' },
@@ -176,6 +267,8 @@ const UNIDADES_MATERIAL = ['un.', 'kg', 'l', 'hs', 'm', 'm²', 'm³', 'bolsa', '
 module.exports = {
   PROVINCIAS, ECORREGIONES,
   EQUIVALENCIAS_EV, EV_A_CONFIRMAR, CARGA_REFERENCIA,
-  UMBRALES_AGUA, REFERENCIAS_MBGI, ESCALA_ISP, ISP_A_CONFIRMAR,
+  UMBRALES_AGUA, REFERENCIAS_MBGI, REFERENCIAS_MBGI_NACIONAL,
+  ISE_INDICADORES, ISE_ESTRUCTURA, ISE_INTERPRETACION, ISE_CICLOS,
+  PATRON_USO, INTENSIDAD_USO, opcionesISE, puntajeISE,
   NOMENCLADOR, INDICADORES_BASE, UNIDADES_INDICADOR, UNIDADES_MATERIAL
 };

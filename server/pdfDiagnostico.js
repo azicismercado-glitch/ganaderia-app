@@ -168,7 +168,7 @@ function generarDiagnosticoPDF({ data, docStatus, signatures, visitas, validacio
                 for (const sub of campo.campos || []) {
                   if (sub.tipo === 'nota') continue;
                   if (typeof sub.cuando === 'function' && !sub.cuando(d, it)) continue;
-                  const sv = it[sub.k];
+                  const sv = sub.tipo === 'calculado' ? motor.valorDe(sub, d, it) : it[sub.k];
                   if (!has(sv)) continue;
                   const texto = Array.isArray(sv) ? sv.join(', ') : String(sv);
                   s.kv(sub.label, texto, sub.tipo === 'numero' ? sub.unidad : '');

@@ -71,7 +71,7 @@ function normalizarVisita(body, diagData) {
     })
     .filter(Boolean);
 
-  // Monitoreo por sitio (módulo regenerativo / EOV): los sitios declarados en
+  // Monitoreo por sitio (módulo regenerativo, GRASS 6.0): los sitios declarados en
   // el diagnóstico son la referencia; la visita solo agrega las mediciones.
   const sitiosDeclarados = Array.isArray(diagData.sitios) ? diagData.sitios : [];
   const sitios = (Array.isArray(body.sitios) ? body.sitios : [])
