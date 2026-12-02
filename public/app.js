@@ -160,9 +160,19 @@ function pantallaHome() {
   return `<div class="content">
     <div class="home-head">
       <h2>Diagnósticos</h2>
-      ${esTecnico ? `<button class="btn-new"${ac('crearDiag')}><i class="ti ti-plus"></i> Nuevo diagnóstico</button>` : ''}
+      ${esTecnico ? `<div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn-new"${ac('crearDiag')}><i class="ti ti-plus"></i> Nuevo diagnóstico</button>
+        <label class="btn-new" style="cursor:pointer"><i class="ti ti-upload"></i> Importar sin conexión
+          <input type="file" accept=".json,application/json" style="display:none"${ac('importarOffline')}>
+        </label>
+      </div>` : ''}
     </div>
     <div class="diag-list">${filas || '<div class="empty-state">Todavía no hay diagnósticos cargados.</div>'}</div>
+    ${esTecnico ? `<div class="hint" style="margin-top:14px">
+      ¿Vas a relevar sin señal? Bajate el
+      <a href="/offline/diagnostico-offline.html" download><b>formulario para cargar sin conexión</b></a>
+      y usalo en el celular. Después volvés acá y lo subís con "Importar sin conexión".
+    </div>` : ''}
   </div>`;
 }
 async function crearDiag() {
@@ -180,6 +190,35 @@ async function abrirDiag(id) {
   } catch (e) { manejarErrorSesion(e); }
 }
 function irAHome() { state.view = 'home'; state.currentId = null; state.currentDiag = null; render(); }
+
+// Importa el .json que exporta el formulario sin conexión. Las fotos y los
+// adjuntos viajan en base64 adentro del archivo; los sube el servidor.
+async function importarOffline(input) {
+  const f = input.files && input.files[0];
+  if (!f) return;
+  input.value = '';
+  let payload;
+  try {
+    payload = JSON.parse(await f.text());
+  } catch (e) {
+    showToast('El archivo no se pudo leer. ¿Es el .json que exporta el formulario sin conexión?', true);
+    return;
+  }
+  if (!payload || !payload.data) {
+    showToast('El archivo no tiene datos de diagnóstico.', true);
+    return;
+  }
+  showToast('Importando…');
+  try {
+    const r = await api('/diagnosticos/import', { method: 'POST', body: JSON.stringify(payload) });
+    const partes = [`Diagnóstico importado`];
+    if (r.fotos) partes.push(`${r.fotos} foto${r.fotos > 1 ? 's' : ''}`);
+    if (r.adjuntos) partes.push(`${r.adjuntos} adjunto${r.adjuntos > 1 ? 's' : ''}`);
+    showToast(partes.join(' · '));
+    if (r.avisos && r.avisos.length) setTimeout(() => showToast(r.avisos[0], true), 2200);
+    await abrirDiag(r.id);
+  } catch (e) { manejarErrorSesion(e); }
+}
 
 // ------------------------------------------------------------- detalle -----
 const dg = () => state.currentDiag;
@@ -290,6 +329,8 @@ async function guardarYa() {
   } catch (e) { manejarErrorSesion(e); }
 }
 const guardarYRedibujar = () => guardarYa().then(render);
+// Actualiza totales y calculados sin rehacer el HTML (ver ACCIONES.change).
+const refrescar = () => { if (state.currentDiag) RENDER.refrescarDerivados(document, dat()); };
 
 // Campos de la raíz
 function setCampo(k, v) { if (!puedeEditar()) return; dat()[k] = v; programarGuardado(); }
@@ -834,11 +875,13 @@ const ACCIONES = {
     editarVisita: (p) => editarVisita(p.id),
     borrarVisita: (p) => borrarVisita(p.id)
   },
+  // Mientras se tipea se guarda y se refrescan totales y calculados en el
+  // lugar. Es barato: no rehace el HTML, solo reescribe unos pocos nodos.
   input: {
-    setCampo: (p, el) => setCampo(p.k, el.value),
-    setCampoRep: (p, el) => setCampoRep(p.k, num(p.i), p.sk, el.value),
-    setTablaFija: (p, el) => setTablaFija(p.k, p.f, p.c, el.value, p.una === '1'),
-    setFila: (p, el) => setFila(p.k, num(p.i), p.c, el.value),
+    setCampo: (p, el) => { setCampo(p.k, el.value); refrescar(); },
+    setCampoRep: (p, el) => { setCampoRep(p.k, num(p.i), p.sk, el.value); refrescar(); },
+    setTablaFija: (p, el) => { setTablaFija(p.k, p.f, p.c, el.value, p.una === '1'); refrescar(); },
+    setFila: (p, el) => { setFila(p.k, num(p.i), p.c, el.value); refrescar(); },
     setIndicador: (p, el) => setIndicador(num(p.i), p.c, el.value),
     setVisita: (p, el) => setVisita(p.c, el.value),
     setVisitaValor: (p, el) => setVisitaValor(p.ind, el.value),
@@ -847,18 +890,25 @@ const ACCIONES = {
   // "change" salta al salir del campo (o al elegir en un select): ahí se
   // redibuja, para que los totales y los campos calculados se actualicen.
   // Mientras se tipea solo se guarda, así no se pierde el foco.
+  //
+  // Al salir de un campo de texto NO se redibuja toda la pantalla: solo se
+  // actualizan los totales y los calculados, en el lugar. Si se redibujara,
+  // el elemento donde el técnico acaba de hacer clic quedaría desprendido y
+  // se perdería el clic, o lo que ya estaba tipeando en el campo siguiente.
+  // Los selects sí redibujan, porque pueden cambiar qué campos se muestran.
   change: {
     setCampoYRedibujar: (p, el) => setCampoYRedibujar(p.k, el.value),
     setCampoYRedibujarRep: (p, el) => setCampoYRedibujarRep(p.k, num(p.i), p.sk, el.value),
-    setCampo: (p, el) => { setCampo(p.k, el.value); guardarYRedibujar(); },
-    setCampoRep: (p, el) => { setCampoRep(p.k, num(p.i), p.sk, el.value); guardarYRedibujar(); },
-    setTablaFija: (p, el) => { setTablaFija(p.k, p.f, p.c, el.value, p.una === '1'); guardarYRedibujar(); },
-    setFila: (p, el) => { setFila(p.k, num(p.i), p.c, el.value); guardarYRedibujar(); },
+    setCampo: (p, el) => { setCampo(p.k, el.value); refrescar(); },
+    setCampoRep: (p, el) => { setCampoRep(p.k, num(p.i), p.sk, el.value); refrescar(); },
+    setTablaFija: (p, el) => { setTablaFija(p.k, p.f, p.c, el.value, p.una === '1'); refrescar(); },
+    setFila: (p, el) => { setFila(p.k, num(p.i), p.c, el.value); refrescar(); },
     setFilaYRedibujar: (p, el) => setFilaYRedibujar(p.k, num(p.i), p.c, el.value),
     setIndicador: (p, el) => setIndicador(num(p.i), p.c, el.value),
     setVisita: (p, el) => setVisita(p.c, el.value),
     subirArchivo: (p, el) => subirArchivo(p.ruta, el),
-    subirFoto: (p, el) => subirFoto(num(p.i), el)
+    subirFoto: (p, el) => subirFoto(num(p.i), el),
+    importarOffline: (p, el) => importarOffline(el)
   },
   enter: { entrar, cambiarClave, confirmarFirma }
 };

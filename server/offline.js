@@ -37,6 +37,8 @@ function guardar() {
   }, 400);
 }
 const guardarYRedibujar = () => { guardar(); render(); };
+// Actualiza totales y calculados sin rehacer el HTML.
+const refrescar = () => { RENDER.refrescarDerivados(document, state.data); pintarEstado(); };
 
 // --- campos de la raíz ---
 function setCampo(k, v) { state.data[k] = v; guardar(); }
@@ -299,22 +301,26 @@ RENDER.despachador(document, {
     bajarKml: (p) => bajarKml(p.k),
     borrarFoto: (p) => borrarFoto(num(p.i))
   },
+  // Mientras se tipea se guarda y se refrescan totales y calculados en el
+  // lugar, sin rehacer el HTML.
   input: {
-    setCampo: (p, el) => setCampo(p.k, el.value),
-    setCampoRep: (p, el) => setCampoRep(p.k, num(p.i), p.sk, el.value),
-    setTablaFija: (p, el) => setTablaFija(p.k, p.f, p.c, el.value, p.una === '1'),
-    setFila: (p, el) => setFila(p.k, num(p.i), p.c, el.value),
+    setCampo: (p, el) => { setCampo(p.k, el.value); refrescar(); },
+    setCampoRep: (p, el) => { setCampoRep(p.k, num(p.i), p.sk, el.value); refrescar(); },
+    setTablaFija: (p, el) => { setTablaFija(p.k, p.f, p.c, el.value, p.una === '1'); refrescar(); },
+    setFila: (p, el) => { setFila(p.k, num(p.i), p.c, el.value); refrescar(); },
     setIndicador: (p, el) => setIndicador(num(p.i), p.c, el.value)
   },
-  // "change" salta al salir del campo: ahí se redibuja, para que los totales
-  // y los campos calculados se actualicen sin perder el foco al tipear.
+  // Al salir de un campo de texto solo se actualizan totales y calculados, en
+  // el lugar: redibujar toda la pantalla ahí se come el clic siguiente o pisa
+  // lo que se está tipeando. Los selects sí redibujan, porque cambian qué
+  // campos se muestran.
   change: {
     setCampoYRedibujar: (p, el) => setCampoYRedibujar(p.k, el.value),
     setCampoYRedibujarRep: (p, el) => setCampoYRedibujarRep(p.k, num(p.i), p.sk, el.value),
-    setCampo: (p, el) => { setCampo(p.k, el.value); render(); },
-    setCampoRep: (p, el) => { setCampoRep(p.k, num(p.i), p.sk, el.value); render(); },
-    setTablaFija: (p, el) => { setTablaFija(p.k, p.f, p.c, el.value, p.una === '1'); render(); },
-    setFila: (p, el) => { setFila(p.k, num(p.i), p.c, el.value); render(); },
+    setCampo: (p, el) => { setCampo(p.k, el.value); refrescar(); },
+    setCampoRep: (p, el) => { setCampoRep(p.k, num(p.i), p.sk, el.value); refrescar(); },
+    setTablaFija: (p, el) => { setTablaFija(p.k, p.f, p.c, el.value, p.una === '1'); refrescar(); },
+    setFila: (p, el) => { setFila(p.k, num(p.i), p.c, el.value); refrescar(); },
     setFilaYRedibujar: (p, el) => setFilaYRedibujar(p.k, num(p.i), p.c, el.value),
     setIndicador: (p, el) => setIndicador(num(p.i), p.c, el.value),
     subirArchivo: (p, el) => subirArchivo(p.ruta, el),

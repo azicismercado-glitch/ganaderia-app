@@ -117,7 +117,8 @@ function renderCampo(c, d, ctx) {
 
     case 'calculado': {
       const calc = MOTOR.valorDe(c, d, ctx && ctx.item);
-      return envolver(`<input type="text" value="${esc(calc ? calc + (c.unidad ? ' ' + c.unidad : '') : '—')}" disabled>`);
+      const marca = ` data-calc="${esc(c.k)}"` + (dentroRep ? ` data-calc-rep="${esc(ctx.k)}" data-calc-i="${esc(ctx.i)}"` : '');
+      return envolver(`<input type="text" value="${esc(calc ? calc + (c.unidad ? ' ' + c.unidad : '') : '—')}" disabled${marca}>`);
     }
 
     case 'sino':
@@ -187,7 +188,7 @@ function tablaFija(c, d) {
   let total = '';
   if (c.totalizar) {
     const suma = (c.filas || []).reduce((s, f) => s + (Number(unaCol ? valores[f] : (valores[f] || {})[cols[0].k]) || 0), 0);
-    total = `<div class="hint" style="margin-top:4px"><b>Total: ${suma.toLocaleString('es-AR')} ${esc(cols[0].unidad || '')}</b></div>`;
+    total = `<div class="hint" style="margin-top:4px" data-total-fija="${esc(c.k)}"><b>Total: ${suma.toLocaleString('es-AR')} ${esc(cols[0].unidad || '')}</b></div>`;
   }
   return `<div class="table-scroll"><table><thead><tr><th></th>${cols.map((col) => `<th>${esc(col.label)}</th>`).join('')}</tr></thead>
     <tbody>${filas}</tbody></table></div>${total}`;
@@ -232,7 +233,7 @@ function tablaDinamica(c, d) {
     const suma = filas.reduce((acc, f) => acc + (c.totalProducto
       ? (Number(f[c.totalProducto[0]]) || 0) * (Number(f[c.totalProducto[1]]) || 0)
       : (Number(f[c.totalColumna]) || 0)), 0);
-    if (suma) total = `<div class="hint" style="margin-top:4px"><b>${esc(c.totalEtiqueta || 'Total')}: ${plata(suma)}</b></div>`;
+    total = `<div class="hint" style="margin-top:4px" data-total-dyn="${esc(c.k)}">${suma ? `<b>${esc(c.totalEtiqueta || 'Total')}: ${plata(suma)}</b>` : ''}</div>`;
   }
   return `<div class="table-scroll"><table><thead><tr>${cols.map((col) => `<th>${esc(col.label)}</th>`).join('')}${puedeEditar() ? '<th></th>' : ''}</tr></thead>
     <tbody>${cuerpo || `<tr><td colspan="${cols.length + 1}" class="hint">Sin filas cargadas.</td></tr>`}</tbody></table></div>${total}${agregar}`;
@@ -351,6 +352,48 @@ function panelAvisos(d) {
   </div>`;
 }
 
+// Actualiza en el lugar los campos calculados y los totales, SIN rehacer el
+// HTML. Se usa al salir de un campo de texto: si en ese momento se redibujara
+// toda la pantalla, el elemento donde el técnico acaba de hacer clic quedaría
+// desprendido y se perdería el clic o lo que estaba tipeando.
+function refrescarDerivados(raiz, d) {
+  const porClave = {};
+  MOTOR.recorrerCampos(d, (c) => { porClave[c.k] = c; }, { soloVisibles: false });
+  // Los campos de dentro de un repetidor no los recorre recorrerCampos.
+  MOTOR.recorrerCampos(d, (c) => {
+    if (c.tipo === 'repetidor') (c.campos || []).forEach((sc) => { porClave[c.k + '/' + sc.k] = sc; });
+  }, { soloVisibles: false });
+
+  raiz.querySelectorAll('[data-calc]').forEach((el) => {
+    const repK = el.dataset.calcRep;
+    const campo = repK ? porClave[repK + '/' + el.dataset.calc] : porClave[el.dataset.calc];
+    if (!campo) return;
+    const item = repK ? (d[repK] || [])[Number(el.dataset.calcI)] : null;
+    const v = MOTOR.valorDe(campo, d, item);
+    el.value = v ? v + (campo.unidad ? ' ' + campo.unidad : '') : '—';
+  });
+
+  raiz.querySelectorAll('[data-total-fija]').forEach((el) => {
+    const campo = porClave[el.dataset.totalFija];
+    if (!campo) return;
+    const cols = campo.columnas || [];
+    const unaCol = cols.length === 1;
+    const valores = d[campo.k] || {};
+    const suma = (campo.filas || []).reduce((acc, f) => acc + (Number(unaCol ? valores[f] : (valores[f] || {})[cols[0].k]) || 0), 0);
+    el.innerHTML = `<b>Total: ${suma.toLocaleString('es-AR')} ${esc(cols[0].unidad || '')}</b>`;
+  });
+
+  raiz.querySelectorAll('[data-total-dyn]').forEach((el) => {
+    const campo = porClave[el.dataset.totalDyn];
+    if (!campo) return;
+    const filas = d[campo.k] || [];
+    const suma = filas.reduce((acc, f) => acc + (campo.totalProducto
+      ? (Number(f[campo.totalProducto[0]]) || 0) * (Number(f[campo.totalProducto[1]]) || 0)
+      : (Number(f[campo.totalColumna]) || 0)), 0);
+    el.innerHTML = suma ? `<b>${esc(campo.totalEtiqueta || 'Total')}: ${plata(suma)}</b>` : '';
+  });
+}
+
 // Superficie aproximada del polígono (área esférica simplificada).
 function areaHa(pts) {
   if (!pts || pts.length < 3) return 0;
@@ -367,5 +410,5 @@ function areaHa(pts) {
 module.exports = {
   escH, esc, ac, despachador, setEditable, puedeEditar, rutaDe,
   renderCampo, chip, tablaFija, tablaDinamica, repetidor, grillaIndicadores, widgetArchivo, widgetContorno,
-  agruparEnFilas, panelAvisos, areaHa
+  agruparEnFilas, panelAvisos, areaHa, refrescarDerivados
 };

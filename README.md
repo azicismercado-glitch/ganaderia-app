@@ -136,8 +136,18 @@ también ahí.
 `GET /offline/diagnostico-offline.html` devuelve un **archivo único** que el
 técnico se baja al celular y usa en el campo sin señal. Se arma en el momento
 desde la misma definición, así que **nunca queda desincronizado** con la app.
-Guarda en el navegador, exporta un `.json` y permite retomar con "Abrir
-archivo"; después se importa en la app.
+
+El circuito completo:
+
+1. Desde la pantalla de inicio, el técnico baja el formulario sin conexión.
+2. Lo usa en el campo. Guarda en el teléfono, saca fotos con GPS y avisa si
+   se intenta cerrar la página con datos sin exportar.
+3. **Exportar archivo** genera un `.json`. Con **Abrir archivo** se retoma
+   una carga a medio hacer.
+4. De vuelta con señal, **Importar sin conexión** en la pantalla de inicio
+   sube ese `.json`. Las fotos y los adjuntos viajan en base64 adentro del
+   archivo y el servidor los sube a Cloudinary.
+5. El diagnóstico queda como borrador, listo para completar y firmar.
 
 ## Solapas
 
@@ -187,7 +197,6 @@ eso lo hace Sistemas y Tecnología.
   protocolo EOV). Por ahora las fotos van todas juntas en la solapa Fotos.
 - Planilla Excel de carga.
 - Panel del CFI y rutas de administración.
-- Importación del `.json` cargado sin conexión.
 
 Los valores marcados `[A CONFIRMAR]` en `form/parametros.js` son provisorios y
 los tiene que validar el área técnica.

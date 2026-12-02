@@ -32,6 +32,7 @@ app.get('/offline/diagnostico-offline.html', cabecerasOffline(), (req, res) => {
 });
 
 app.use('/api/auth', require('./routes/auth'));
+app.use('/api/diagnosticos', require('./routes/importar'));
 app.use('/api/diagnosticos', require('./routes/diagnosticos'));
 app.use('/api/diagnosticos', require('./routes/fotos'));
 app.use('/api/diagnosticos', require('./routes/documentos'));
