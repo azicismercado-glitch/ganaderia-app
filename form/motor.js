@@ -102,8 +102,42 @@ const etiquetaFila = (campo, fila) => (campo.etiquetasFilas || {})[fila] || fila
 // "item" se pasa cuando el campo vive dentro de un repetidor: así un campo
 // calculado puede operar sobre su propio sitio y no sobre todo el formulario.
 function valorDe(campo, d, item) {
-  if (campo.tipo === 'calculado') return campo.calc ? campo.calc(d, item) : '';
+  if (campo.tipo === 'calculado') {
+    const fijos = congelados.get(item || d);
+    if (fijos && fijos[campo.k] !== undefined) return fijos[campo.k];
+    return campo.calc ? campo.calc(d, item) : '';
+  }
   return item ? item[campo.k] : d[campo.k];
+}
+
+// --- valores calculados de un diagnóstico firmado -------------------------
+// calcular() saca la foto de todos los calculados al firmar; congelar() hace
+// que valorDe() devuelva esos y no los que darían las tablas de hoy. Quedan
+// asociados al objeto de datos sin escribirle nada adentro.
+const congelados = new WeakMap();
+function calcular(d) {
+  const valores = {}, items = {};
+  recorrerCampos(d, (campo) => {
+    if (campo.tipo === 'calculado') valores[campo.k] = valorDe(campo, d);
+    if (campo.tipo !== 'repetidor') return;
+    const calc = (campo.campos || []).filter((sc) => sc.tipo === 'calculado');
+    if (calc.length) items[campo.k] = (d[campo.k] || []).map((it) => Object.fromEntries(calc.map((sc) => [sc.k, valorDe(sc, d, it)])));
+  }, { soloVisibles: false });
+  return { valores, items };
+}
+function congelar(d, calculos) {
+  if (!calculos) { congelados.delete(d); return d; }
+  congelados.set(d, calculos.valores || {});
+  Object.entries(calculos.items || {}).forEach(([k, lista]) => lista.forEach((v, i) => {
+    if ((d[k] || [])[i]) congelados.set(d[k][i], v);
+  }));
+  return d;
+}
+// Un calculado por su clave (para los textos que no recorren la definición).
+function valorCalculado(d, k) {
+  let v = '';
+  recorrerCampos(d, (campo) => { if (campo.k === k) v = valorDe(campo, d); }, { soloVisibles: false });
+  return v;
 }
 
 // Un campo obligatorio está "completo" si tiene algo cargado. Para tablas,
@@ -232,6 +266,6 @@ function textoDe(campo, d) {
 
 module.exports = {
   has, etiquetaFila, visible, solapasVisibles, recorrerCampos,
-  emptyData, normalizar, valorInicial, valorDe, campoCompleto,
+  emptyData, normalizar, valorInicial, valorDe, calcular, congelar, valorCalculado, campoCompleto,
   validar, missingForSign, completeness, textoDe
 };

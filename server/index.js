@@ -59,6 +59,8 @@ app.use((err, req, res, next) => {
 
 const PORT = process.env.PORT || 3000;
 if (require.main === module) {
+  require('./calculos').ensureSchema()
+    .catch((e) => console.error('No se pudo preparar la columna de calculados:', e.message));
   require('./routes/seguimiento').ensureSchema()
     .catch((e) => console.error('No se pudo crear la tabla de seguimiento:', e.message));
   app.listen(PORT, () => console.log(`Diagnóstico de Ganadería Sostenible escuchando en http://localhost:${PORT}`));

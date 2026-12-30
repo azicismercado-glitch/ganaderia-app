@@ -7,6 +7,7 @@ const { getScope, visibleClause, requireDiagnosticoVisible } = require('../acces
 const { sendEmailNotif } = require('../mailer');
 const { generarDiagnosticoPDF, pngDecodeOk } = require('../pdfDiagnostico');
 const { generarConformidadPDF } = require('../conformidadPDF');
+const { guardarCalculos, datosParaMostrar } = require('../calculos');
 const { generateConformidadDraft } = require('../informe');
 const { listarVisitas } = require('./seguimiento');
 const motor = require('../../form/motor');
@@ -67,16 +68,16 @@ async function fullPayload(diag) {
   const nFotos = fotosRes.rows.length;
   // Los diagnósticos guardados antes de agregar un campo nuevo se normalizan
   // al abrirlos, así las solapas nuevas no se rompen.
-  const data = motor.normalizar(diag.data);
+  const { data, calculos, validacion } = await datosParaMostrar(diag, nFotos);
   return {
-    id: diag.id, data,
+    id: diag.id, data, calculos,
     docStatus: diag.doc_status,
     rejection: diag.rejection,
     informeConformidad: diag.informe_conformidad,
     createdAt: diag.created_at, updatedAt: diag.updated_at,
     fotos: fotosRes.rows, signatures, historial: histRes.rows, visitas,
     completeness: motor.completeness(data, nFotos),
-    validacion: motor.validar(data, nFotos),
+    validacion,
     stageLabel: STAGE_LABELS[diag.doc_status]
   };
 }
@@ -159,10 +160,8 @@ router.get('/:id/pdf', async (req, res, next) => {
     const [sigs, visitas, nFotos] = await Promise.all([
       loadSignatures(diag.id, ['tecnico', 'provincia', 'cfi']), listarVisitas(diag.id), fotosCount(diag.id)
     ]);
-    const data = motor.normalizar(diag.data);
-    const pdf = await generarDiagnosticoPDF({
-      data, docStatus: diag.doc_status, signatures: sigs, visitas, validacion: motor.validar(data, nFotos)
-    });
+    const { data, validacion } = await datosParaMostrar(diag, nFotos);
+    const pdf = await generarDiagnosticoPDF({ data, docStatus: diag.doc_status, signatures: sigs, visitas, validacion });
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="diagnostico-ganaderia-${diag.id}.pdf"`);
     res.send(pdf);
@@ -181,12 +180,12 @@ router.get('/:id/conformidad-pdf', async (req, res, next) => {
       const { rows } = await db.query('SELECT nombre FROM users WHERE username = $1', [cfiSig.usuario]);
       signer = rows[0] && rows[0].nombre;
     }
-    const data = motor.normalizar(diag.data);
+    const { validacion } = await datosParaMostrar(diag, await fotosCount(diag.id));
     const pdf = await generarConformidadPDF({
       informe: diag.informe_conformidad, signer,
       signedAt: cfiSig ? cfiSig.timestamp : null,
       signatureImage: cfiSig ? cfiSig.image : null,
-      avisos: motor.validar(data, await fotosCount(diag.id)).avisos
+      avisos: validacion.avisos
     });
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="conformidad-tecnica-${diag.id}.pdf"`);
@@ -200,8 +199,8 @@ router.post('/:id/informe/generar', requireRole('cfi'), async (req, res, next) =
     const diag = await loadDiag(req.params.id);
     if (!diag) return res.status(404).json({ error: 'No encontrado' });
     if (diag.doc_status !== 'firmado_provincia') return res.status(403).json({ error: 'No es el turno de CFI todavía.' });
-    const data = motor.normalizar(diag.data);
-    const texto = generateConformidadDraft(data, motor.validar(data, await fotosCount(diag.id)));
+    const { data, validacion } = await datosParaMostrar(diag, await fotosCount(diag.id));
+    const texto = generateConformidadDraft(data, validacion);
     await db.query('UPDATE diagnosticos SET informe_conformidad = $1, updated_at = now() WHERE id = $2', [texto, diag.id]);
     await db.query(
       `INSERT INTO historial (diagnostico_id, usuario, evento, detalle, tipo)
@@ -300,6 +299,8 @@ router.post('/:id/firmar', limiteFirma, async (req, res, next) => {
         signatureImage || null, esRevisor && !!obsText, obsText, informe]
     );
 
+    if (req.user.role === 'tecnico') await guardarCalculos(diag.id, data, nFotos);
+
     const siguiente = { tecnico: 'firmado_tecnico', provincia: 'firmado_provincia', cfi: 'firmado_cfi' }[req.user.role];
     await db.query('UPDATE diagnosticos SET doc_status = $1, rejection = NULL, updated_at = now() WHERE id = $2', [siguiente, diag.id]);
 
@@ -315,8 +316,8 @@ router.post('/:id/firmar', limiteFirma, async (req, res, next) => {
 
     const roles = { tecnico: ['tecnico'], provincia: ['tecnico', 'provincia'], cfi: ['tecnico', 'provincia', 'cfi'] }[req.user.role];
     const sigs = await loadSignatures(diag.id, roles);
-    const validacion = motor.validar(data, nFotos);
-    const pdf = await generarDiagnosticoPDF({ data, docStatus: siguiente, signatures: sigs, validacion });
+    const { data: firmado, validacion } = await datosParaMostrar(diag, nFotos);
+    const pdf = await generarDiagnosticoPDF({ data: firmado, docStatus: siguiente, signatures: sigs, validacion });
     const nombrePdf = { tecnico: 'firmado-tecnico', provincia: 'firmado-provincia', cfi: 'firmado-final' }[req.user.role];
     const adjuntos = [{ filename: `diagnostico-ganaderia-${diag.id}-${nombrePdf}.pdf`, content: pdf }];
 

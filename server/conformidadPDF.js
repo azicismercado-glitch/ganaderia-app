@@ -134,10 +134,14 @@ function generarConformidadPDF({ informe, signer, signedAt, signatureImage, avis
     // Las advertencias del análisis técnico (quema o desmonte sin
     // autorización, carga por encima de la referencia, agua fuera de
     // umbrales) se agregan arriba del informe para que queden a la vista en
-    // la Conformidad Técnica, no sólo en el PDF del diagnóstico.
-    const alertas = (Array.isArray(avisos) ? avisos : []).filter((a) => a && a.destacar);
-    const resto = (Array.isArray(avisos) ? avisos : []).filter((a) => a && !a.destacar);
+    // la Conformidad Técnica, no sólo en el PDF del diagnóstico. El borrador
+    // automático ya los trae: solo se agregan los que no estén en el texto.
     let texto = String(informe || '');
+    const plano = (t) => String(t).replace(/\s+/g, ' ').trim();
+    const redactado = plano(texto);
+    const faltantes = (Array.isArray(avisos) ? avisos : []).filter((a) => a && !redactado.includes(plano(a.texto)));
+    const alertas = faltantes.filter((a) => a.destacar);
+    const resto = faltantes.filter((a) => !a.destacar);
     if (alertas.length || resto.length) {
       const extra = ['', 'OBSERVACIONES DEL ANÁLISIS TÉCNICO'];
       alertas.forEach((a) => extra.push('ATENCIÓN: ' + a.texto));

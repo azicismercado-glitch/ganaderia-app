@@ -2,7 +2,6 @@
 // datos del diagnóstico. El técnico de CFI lo edita antes de firmar.
 const { SOLAPAS } = require('../form/definicion');
 const motor = require('../form/motor');
-const { cargaAnimal, evTotales } = require('../form/definicion');
 
 const v = (x) => (motor.has(x) ? String(x).trim() : null);
 
@@ -27,7 +26,7 @@ function generateConformidadDraft(d, validacion) {
 
   L.push('2. SISTEMA PRODUCTIVO');
   if ((d.actividad || []).length) L.push(`Actividad: ${d.actividad.join(', ')}.`);
-  const ev = evTotales(d), carga = cargaAnimal(d);
+  const ev = motor.valorCalculado(d, 'evTotales'), carga = motor.valorCalculado(d, 'cargaAnimal');
   if (ev) L.push(`El rodeo representa ${ev} equivalentes vaca${carga ? `, con una carga de ${carga} EV/ha sobre la superficie ganadera` : ''}.`);
   if (v(d.pctPrenez)) L.push(`Preñez del último año: ${d.pctPrenez}%.`);
   if (v(d.pctDestete)) L.push(`Destete del último año: ${d.pctDestete}%.`);
@@ -42,7 +41,7 @@ function generateConformidadDraft(d, validacion) {
   const avisos = (validacion && validacion.avisos) || [];
   if (avisos.length) {
     L.push('4. OBSERVACIONES DEL ANÁLISIS TÉCNICO');
-    avisos.forEach((a) => L.push(`- ${a.texto}`));
+    avisos.forEach((a) => L.push(a.destacar ? `ATENCIÓN: ${a.texto}` : `- ${a.texto}`));
     L.push('');
   }
 

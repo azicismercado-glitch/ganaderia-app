@@ -271,7 +271,7 @@ function tablaDinamica(c, d) {
       return `<td><input type="${col.tipo === 'numero' ? 'number' : 'text'}" step="any" value="${esc(f[col.k])}" ${dis}${attrs}></td>`;
     }).join('');
     const quitar = puedeEditar()
-      ? `<td><button type="button" class="row-remove"${ac('quitarFila', { k: c.k, i })}><i class="ti ti-trash"></i></button></td>` : '';
+      ? `<td><button type="button" class="row-remove" title="Quitar" aria-label="Quitar"${ac('quitarFila', { k: c.k, i })}>×</button></td>` : '';
     return `<tr>${celdas}${quitar}</tr>`;
   }).join('');
   const agregar = puedeEditar()
@@ -318,7 +318,7 @@ function repetidor(c, d) {
     );
     const titulo = item[c.campoTitulo || 'nombre'] || `${c.etiquetaItem || 'Ítem'} ${i + 1}`;
     const quitar = puedeEditar()
-      ? `<button type="button" class="row-remove"${ac('quitarItem', { k: c.k, i })}><i class="ti ti-trash"></i></button>` : '';
+      ? `<button type="button" class="row-remove" title="Quitar" aria-label="Quitar"${ac('quitarItem', { k: c.k, i })}>×</button>` : '';
     return `<div class="rep-item">
       <div class="rep-head"><b>${esc(titulo)}</b>${quitar}</div>
       ${campos}

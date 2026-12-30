@@ -286,6 +286,7 @@ function pantallaDetalle() {
   // contenido de la solapa se arma antes que el cartel de bloqueo, así que
   // si no se fija acá queda el valor de la pantalla anterior y los campos
   // de un diagnóstico ya firmado aparecen habilitados.
+  MOTOR.congelar(d.data, d.calculos);
   if (puedeEditar()) {
     d.completeness = MOTOR.completeness(d.data, d.fotos.length);
     d.validacion = MOTOR.validar(d.data, d.fotos.length);

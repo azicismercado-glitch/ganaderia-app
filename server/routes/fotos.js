@@ -38,7 +38,7 @@ router.post('/:id/fotos/:slotIndex', (req, res, next) => {
       if (existing[0] && existing[0].filename) borrar(existing[0].filename, 'image').catch(() => {});
 
       const publicId = `slot-${slotIndex}-${Date.now()}`;
-      const subida = await subirBuffer(req.file.buffer, { folder: `riego-app/${id}/fotos`, publicId, mimetype: req.file.mimetype });
+      const subida = await subirBuffer(req.file.buffer, { folder: `ganaderia-app/${id}/fotos`, publicId, mimetype: req.file.mimetype });
 
       const lat = req.body.lat ? Number(req.body.lat) : null;
       const lng = req.body.lng ? Number(req.body.lng) : null;

@@ -41,8 +41,10 @@ CREATE TABLE IF NOT EXISTS signatures (
   con_observaciones BOOLEAN NOT NULL DEFAULT false,
   observaciones TEXT DEFAULT '',
   informe TEXT,
+  calculos JSONB,                  -- valores calculados al firmar el técnico
   UNIQUE (diagnostico_id, role)
 );
+ALTER TABLE signatures ADD COLUMN IF NOT EXISTS calculos JSONB;
 
 CREATE TABLE IF NOT EXISTS historial (
   id SERIAL PRIMARY KEY,

@@ -349,7 +349,7 @@ const SOLAPAS = [
                 label: 'Monitoreo según el estándar GRASS 6.0 (Borelli et al. 2025; Ovis 21, Escuela de Regeneración y RUUTS), el mismo que adoptó Córdoba. En cada indicador, 1 es la mejor condición; al lado de cada opción está el puntaje que aporta al índice.' },
               { k: 'biomasa', label: 'Biomasa disponible', tipo: 'numero', unidad: 'kg MS/ha', fila: 2, cuando: esRegenerativo },
               { k: 'calidadForraje', label: 'Calidad del forraje', tipo: 'lista', opciones: ['1', '2', '3', '4', '5'], fila: 2,
-                cuando: esRegenerativo, hint: '1 es la mejor calidad.' },
+                cuando: esRegenerativo, hint: 'Puntaje de 1 a 5. La planilla de Córdoba no aclara si 1 es la mejor o la peor calidad: hasta confirmarlo, usá el mismo criterio en todos los sitios.' },
               { k: 'patronUso', label: 'Patrón de uso', tipo: 'lista', opciones: P.PATRON_USO, fila: 2, cuando: esRegenerativo },
               { k: 'intensidadUso', label: 'Intensidad de uso', tipo: 'lista', opciones: P.INTENSIDAD_USO, fila: 2, cuando: esRegenerativo },
 

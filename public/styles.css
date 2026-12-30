@@ -280,7 +280,7 @@ details.informe-final pre{white-space:pre-wrap; font-family:var(--serif); font-s
 .table-scroll th{text-align:left; font-size:11px; color:var(--lock); font-weight:700; padding:4px 6px;}
 .table-scroll td{padding:3px 4px; vertical-align:middle;}
 .table-scroll td input, .table-scroll td select{width:100%; min-width:92px; padding:6px 7px; border:1px solid var(--border); border-radius:6px; font-size:12px; font-family:inherit;}
-.row-remove{background:none; border:none; color:var(--lock); cursor:pointer; font-size:14px; padding:4px;}
+.row-remove{background:none; border:none; color:var(--lock); cursor:pointer; font-size:20px; line-height:1; padding:4px;}
 .meter{display:inline-block; width:6px; height:6px; border-radius:50%; margin-right:5px; vertical-align:middle; background:var(--border);}
 .meter.ok{background:#1F7A4D;} .meter.part{background:#C98A1E;} .meter.no{background:var(--border);}
 #toast{position:fixed; left:50%; bottom:18px; transform:translateX(-50%) translateY(140%); background:#111733; color:#fff; padding:9px 16px; border-radius:999px; font-size:12.5px; transition:transform .25s; z-index:60;}
