@@ -50,21 +50,27 @@ function cabecerasOffline() {
   });
 }
 
-// 3) Límite de intentos de login y de firma (antes: sin límite).
-const limiteLogin = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: 10,
+// 3) Límite de intentos de login, cambio de clave y firma (antes: sin límite).
+//
+//    Cuenta solo los intentos FALLIDOS, y por persona. Detrás de Render o
+//    Azure muchos usuarios llegan con la misma IP: contando por IP, diez
+//    ingresos correctos de gente distinta dejaban afuera a todos los demás.
+const ipCliente = (req) => String(req.ip || '').replace(/^(\d+\.\d+\.\d+\.\d+):\d+$/, '$1'); // Azure agrega el puerto
+const limite = (minutos, intentos, clave, error) => rateLimit({
+  windowMs: minutos * 60 * 1000,
+  limit: intentos,
   standardHeaders: true,
   legacyHeaders: false,
-  message: { error: 'Demasiados intentos. Esperá 15 minutos y volvé a probar.' }
+  skipSuccessfulRequests: true,
+  keyGenerator: clave,
+  message: { error }
 });
-const limiteFirma = rateLimit({
-  windowMs: 10 * 60 * 1000,
-  limit: 30,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { error: 'Demasiados intentos de firma. Esperá unos minutos.' }
-});
+const limiteLogin = limite(15, 10,
+  (req) => `${ipCliente(req)}|${String((req.body && req.body.username) || '').trim().toLowerCase()}`,
+  'Demasiados intentos fallidos con ese usuario. Esperá 15 minutos y volvé a probar.');
+// Estas dos van después de la autenticación, así que hay usuario.
+const limiteClave = limite(15, 10, (req) => `u${req.user.id}`, 'Demasiados intentos fallidos. Esperá 15 minutos y volvé a probar.');
+const limiteFirma = limite(10, 30, (req) => `u${req.user.id}`, 'Demasiados intentos de firma fallidos. Esperá unos minutos.');
 
 // 4) CORS cerrado: solo el propio dominio de la app y los orígenes que se
 //    declaren en ORIGENES_PERMITIDOS. (Antes, en la app de riego, estaba
@@ -86,4 +92,4 @@ function corsOpciones() {
   };
 }
 
-module.exports = { huella, cabeceras, cabecerasOffline, limiteLogin, limiteFirma, corsOpciones };
+module.exports = { huella, cabeceras, cabecerasOffline, limiteLogin, limiteClave, limiteFirma, corsOpciones };

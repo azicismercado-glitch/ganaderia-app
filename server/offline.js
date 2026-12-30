@@ -18,24 +18,52 @@ const { escH, esc, ac, renderCampo, agruparEnFilas } = RENDER;
 RENDER.setEditable(true);
 
 const CLAVE = 'ganaderia-offline-v1';
-let state = { data: MOTOR.emptyData(), fotos: [], solapa: 'estab', sinExportar: false };
+let state = { data: MOTOR.emptyData(), fotos: [], solapa: 'estab', sinExportar: false, falla: false };
 
-function cargar() {
-  try {
-    const g = JSON.parse(localStorage.getItem(CLAVE) || 'null');
-    if (g && g.data) { state.data = MOTOR.normalizar(g.data); state.fotos = g.fotos || []; state.sinExportar = !!g.sinExportar; }
-  } catch (e) { /* si el guardado anterior quedó roto, se arranca de cero */ }
+// --- guardado en el teléfono ---
+// En IndexedDB, que tiene lugar para las fotos (localStorage se llena con una
+// o dos). Si el navegador no lo permite, se cae a localStorage.
+let bd = null;
+function abrirBD() {
+  return new Promise((ok, mal) => {
+    const p = indexedDB.open('ganaderia-offline', 1);
+    p.onupgradeneeded = () => p.result.createObjectStore('diagnostico');
+    p.onsuccess = () => ok(p.result);
+    p.onerror = () => mal(p.error);
+  });
+}
+function enBD(modo, accion) {
+  return new Promise((ok, mal) => {
+    const t = bd.transaction('diagnostico', modo);
+    const p = accion(t.objectStore('diagnostico'));
+    t.oncomplete = () => ok(p.result);
+    t.onerror = t.onabort = () => mal(t.error || new Error('no hay lugar'));
+  });
+}
+async function cargar() {
+  let g = null;
+  try { bd = await abrirBD(); g = await enBD('readonly', (s) => s.get(CLAVE)); } catch (e) { bd = null; }
+  try { if (!g) g = JSON.parse(localStorage.getItem(CLAVE) || 'null'); } catch (e) { /* guardado anterior roto */ }
+  if (g && g.data) { state.data = MOTOR.normalizar(g.data); state.fotos = g.fotos || []; state.sinExportar = !!g.sinExportar; }
 }
 let timer = null;
+async function guardarAhora() {
+  clearTimeout(timer);
+  timer = null;
+  const g = { data: state.data, fotos: state.fotos, sinExportar: state.sinExportar };
+  try {
+    if (bd) { await enBD('readwrite', (s) => s.put(g, CLAVE)); try { localStorage.removeItem(CLAVE); } catch (e) { /* nada */ } }
+    else localStorage.setItem(CLAVE, JSON.stringify(g));
+    state.falla = false;
+  } catch (e) { state.falla = true; }
+  pintarEstado();
+}
 function guardar() {
   state.sinExportar = true;
   clearTimeout(timer);
-  timer = setTimeout(() => {
-    try { localStorage.setItem(CLAVE, JSON.stringify({ data: state.data, fotos: state.fotos, sinExportar: true })); }
-    catch (e) { aviso('No se pudo guardar en el teléfono: ' + e.message, true); }
-    pintarEstado();
-  }, 400);
+  timer = setTimeout(guardarAhora, 400);
 }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && timer) guardarAhora(); });
 const guardarYRedibujar = () => { guardar(); render(); };
 // Actualiza totales y calculados sin rehacer el HTML.
 const refrescar = () => { RENDER.refrescarDerivados(document, state.data); pintarEstado(); };
@@ -92,23 +120,21 @@ function alternarRep(k, i, sk, v) {
 }
 
 // --- archivos: sin conexión se guardan como dataUrl y viajan en el .json ---
-function campoDeRuta(ruta) {
-  let anidado = null, r = ruta;
-  if (r.endsWith('-kmz')) { anidado = 'archivo'; r = r.slice(0, -4); }
-  return { k: r.replace(/-([a-z])/g, (m, c) => c.toUpperCase()), anidado };
-}
-function subirArchivo(ruta, input) {
+const { campoDeRuta } = RENDER;
+const MAXIMO_ADJUNTO = 10 * 1024 * 1024;
+async function subirArchivo(ruta, input) {
   const f = input.files && input.files[0];
   if (!f) return;
   const { k, anidado } = campoDeRuta(ruta);
-  const fr = new FileReader();
-  fr.onload = () => {
-    const a = { dataUrl: fr.result, originalName: f.name, mimetype: f.type || '', url: fr.result };
+  try {
+    const liviano = await RENDER.achicarImagen(f, RENDER.LADO_DOCUMENTO);
+    if (liviano.size > MAXIMO_ADJUNTO) throw new Error('El archivo pesa más de 10 MB. Subilo después, desde la app.');
+    const dataUrl = await RENDER.aDataUrl(liviano);
+    const a = { dataUrl, originalName: f.name, mimetype: liviano.type || '', url: dataUrl };
     if (anidado) state.data[k] = Object.assign({ puntos: [] }, state.data[k] || {}, { [anidado]: a });
     else state.data[k] = a;
     guardarYRedibujar();
-  };
-  fr.readAsDataURL(f);
+  } catch (e) { aviso(e.message, true); input.value = ''; }
 }
 function quitarArchivo(ruta) {
   const { k, anidado } = campoDeRuta(ruta);
@@ -157,18 +183,19 @@ function bajarKml(k) {
 }
 
 // --- fotos ---
-function subirFoto(slot, input) {
+async function subirFoto(slot, input) {
   const f = input.files && input.files[0];
   if (!f) return;
-  const fr = new FileReader();
-  fr.onload = async () => {
-    let p = null;
-    try { p = await gpsActual(); } catch (e) { /* la foto sin GPS igual sirve */ }
-    state.fotos = state.fotos.filter((x) => x.slotIndex !== slot);
-    state.fotos.push({ slotIndex: slot, dataUrl: fr.result, mimetype: f.type, lat: p && p.lat, lng: p && p.lng });
+  try {
+    aviso('Guardando la foto…');
+    // La ubicación puede tardar varios segundos: la foto se guarda primero.
+    const liviana = await RENDER.achicarImagen(f, RENDER.LADO_FOTO);
+    const foto = { slotIndex: slot, dataUrl: await RENDER.aDataUrl(liviana), mimetype: liviana.type, lat: null, lng: null };
+    state.fotos = state.fotos.filter((x) => x.slotIndex !== slot).concat([foto]);
     guardarYRedibujar();
-  };
-  fr.readAsDataURL(f);
+    const p = await gpsActual().catch(() => null);
+    if (p) { foto.lat = p.lat; foto.lng = p.lng; guardar(); }
+  } catch (e) { aviso(e.message, true); }
 }
 function borrarFoto(slot) { state.fotos = state.fotos.filter((x) => x.slotIndex !== slot); guardarYRedibujar(); }
 
@@ -182,10 +209,10 @@ function bajar(nombre, contenido, tipo) {
 function exportar() {
   const nombre = (state.data.establecimiento || 'diagnostico').replace(/[^\w\-]+/g, '-').toLowerCase();
   bajar('ganaderia-' + nombre + '-' + new Date().toISOString().slice(0, 10) + '.json',
-    JSON.stringify({ data: state.data, fotos: state.fotos }, null, 2));
+    // "url" repite el contenido del adjunto: no se exporta dos veces.
+    JSON.stringify({ data: state.data, fotos: state.fotos }, function (k, v) { return k === 'url' && this.dataUrl ? undefined : v; }));
   state.sinExportar = false;
-  localStorage.setItem(CLAVE, JSON.stringify({ data: state.data, fotos: state.fotos, sinExportar: false }));
-  pintarEstado();
+  guardarAhora();
 }
 function abrirArchivo(input) {
   const f = input.files && input.files[0];
@@ -196,6 +223,9 @@ function abrirArchivo(input) {
       const j = JSON.parse(fr.result);
       if (!j.data) throw new Error('El archivo no tiene datos de diagnóstico.');
       state.data = MOTOR.normalizar(j.data);
+      Object.values(state.data).forEach((v) => {
+        [v, v && v.archivo].forEach((a) => { if (a && a.dataUrl) a.url = a.dataUrl; });
+      });
       state.fotos = j.fotos || [];
       guardarYRedibujar();
       aviso('Diagnóstico abierto. Podés seguir cargándolo.');
@@ -205,8 +235,8 @@ function abrirArchivo(input) {
 }
 function empezarDeCero() {
   if (!confirm('Se borra lo cargado en este teléfono. ¿Seguro?')) return;
-  localStorage.removeItem(CLAVE);
   state.data = MOTOR.emptyData(); state.fotos = []; state.sinExportar = false;
+  guardarAhora();
   render();
 }
 
@@ -216,7 +246,8 @@ function pintarEstado() {
   if (!el) return;
   const v = MOTOR.validar(state.data, state.fotos.length);
   const pct = MOTOR.completeness(state.data, state.fotos.length).pct;
-  el.innerHTML = '<b>' + pct + '% completo</b> · ' +
+  el.innerHTML = (state.falla ? '<div style="color:#9B1C1C"><b>NO SE ESTÁ GUARDANDO en este teléfono (falta lugar). Exportá el archivo ahora.</b></div>' : '') +
+    '<b>' + pct + '% completo</b> · ' +
     (v.faltan.length ? v.faltan.length + ' dato(s) obligatorio(s) sin cargar' : 'datos obligatorios completos') +
     (state.sinExportar ? ' · <span style="color:#9B1C1C">sin exportar</span>' : ' · exportado');
 }
@@ -329,8 +360,7 @@ RENDER.despachador(document, {
   }
 });
 
-cargar();
-render();
+cargar().then(render);
 `;
 
 function htmlOffline() {

@@ -21,7 +21,17 @@
 const P = require('./parametros');
 
 const MESES = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
-const CATEGORIAS_RODEO = ['Vacas', 'Vaquillonas', 'Toros', 'Terneros/as', 'Novillitos', 'Novillos', 'Vacas de refugo'];
+const CATEGORIAS_RODEO = ['Vacas', 'Vaquillonas', 'Toros', 'Terneros/as al pie', 'Terneros/as',
+  'Novillitos', 'Novillos', 'Novillos en terminación', 'Vacas de refugo'];
+// Lo que lee el técnico. La clave guardada no cambia, así los diagnósticos ya
+// cargados conservan sus datos.
+const ETIQUETAS_RODEO = {
+  'Terneros/as al pie': 'Terneros/as al pie de la madre',
+  'Terneros/as': 'Terneros/as destetados (hasta 1 año)',
+  'Novillitos': 'Novillitos (1 a 2 años)',
+  'Novillos': 'Novillos (más de 2 años o 300 kg)',
+  'Novillos en terminación': 'Novillos en terminación (más de 400 kg)'
+};
 const TIPOS_VEGETACION = [
   'Pastizal natural', 'Monte nativo con ganado', 'Monte nativo sin ganado (reserva)',
   'Pasturas implantadas', 'Verdeos', 'Agricultura', 'Improductivo'
@@ -69,27 +79,22 @@ function cargaAnimal(d) {
 // --- Índice de Salud Ecológica por sitio (estándar GRASS 6.0) -----------
 // ISE 1 suma los 15 indicadores; ISE 2 le agrega la estructura. Son los que
 // usa Córdoba para leer la tendencia del campo.
+// El índice es una suma: con indicadores sin cargar daría un número que no
+// significa nada, así que solo se informa cuando están todos.
 function iseSuma(item, conEstructura) {
-  if (!item) return null;
   const inds = conEstructura ? P.ISE_INDICADORES.concat([P.ISE_ESTRUCTURA]) : P.ISE_INDICADORES;
-  let total = 0;
-  let cargados = 0;
-  for (const ind of inds) {
-    const pt = P.puntajeISE(item[ind.k]);
-    if (pt === null) continue;
-    total += pt;
-    cargados++;
-  }
-  return cargados ? total : null;
+  const puntos = inds.map((ind) => P.puntajeISE((item || {})[ind.k])).filter((pt) => pt !== null);
+  return { cargados: puntos.length, de: inds.length, completo: puntos.length === inds.length, total: puntos.reduce((a, b) => a + b, 0) };
 }
-const ise1 = (d, item) => { const v = iseSuma(item, false); return v === null ? '' : String(v); };
-const ise2 = (d, item) => { const v = iseSuma(item, true); return v === null ? '' : String(v); };
+const ise1 = (d, item) => { const v = iseSuma(item, false); return v.completo ? String(v.total) : ''; };
+const ise2 = (d, item) => { const v = iseSuma(item, true); return v.completo ? String(v.total) : ''; };
 // Lectura del ISE 2 según los tramos del documento de Córdoba.
 function iseLectura(d, item) {
   const v = iseSuma(item, true);
-  if (v === null) return '';
-  const tramo = P.ISE_INTERPRETACION.find((t) => v >= t.desde);
-  return tramo ? `${v} puntos — ${tramo.etiqueta}` : String(v);
+  if (!v.cargados) return '';
+  if (!v.completo) return `Incompleto: ${v.cargados} de ${v.de} indicadores cargados`;
+  const tramo = P.ISE_INTERPRETACION.find((t) => (t.masDe !== undefined ? v.total > t.masDe : v.total >= t.desde));
+  return `${v.total} puntos — ${tramo.etiqueta}`;
 }
 
 // Porcentaje del proyecto que queda como reserva sin ganado (referencia MBGI: 10 %).
@@ -181,8 +186,8 @@ const SOLAPAS = [
           { k: 'actividad', label: 'Actividad', tipo: 'multi', firma: true,
             opciones: ['Cría', 'Recría', 'Invernada / engorde a pasto', 'Terminación a corral', 'Ciclo completo'] },
           { k: 'existencias', label: 'Existencias por categoría', tipo: 'tablaFija', firma: true,
-            filas: CATEGORIAS_RODEO, columnas: [{ k: 'cabezas', label: 'Cabezas', tipo: 'numero', unidad: 'cabezas' }], totalizar: true,
-            hint: 'Hay que cargar al menos una categoría.' },
+            filas: CATEGORIAS_RODEO, etiquetasFilas: ETIQUETAS_RODEO, columnas: [{ k: 'cabezas', label: 'Cabezas', tipo: 'numero', unidad: 'cabezas' }], totalizar: true,
+            hint: 'Hay que cargar al menos una categoría. El ternero al pie no suma EV: ya está incluido en la vaca.' },
           { k: 'raza', label: 'Raza / biotipo predominante', tipo: 'texto' },
           { k: 'evTotales', label: 'Equivalentes vaca totales', tipo: 'calculado', calc: evTotales, unidad: 'EV', fila: 2,
             hint: 'Calculado con la tabla de equivalencias (a confirmar por el área técnica).' },

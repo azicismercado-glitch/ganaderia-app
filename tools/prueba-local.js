@@ -7,7 +7,8 @@ const os = require('os');
 const EmbeddedPostgres = require('embedded-postgres').default || require('embedded-postgres');
 
 const DIR = path.join(os.tmpdir(), 'ganaderia-pg-' + process.pid);
-const PUERTO_PG = 55432;
+const PUERTO = Number(process.env.PORT || 3000);
+const PUERTO_PG = Number(process.env.PG_PORT || 55432);
 
 const USUARIOS = [
   ['tecnico.salta', 'tecnico', 'Técnico de campo (Salta)', 'Técnico de campo', 'Salta', 'tecnico@prueba.local'],
@@ -43,7 +44,7 @@ async function main() {
 
   const app = require('../server/index');
   await require('../server/routes/seguimiento').ensureSchema();
-  const server = app.listen(3000, () => console.log('App de prueba en http://localhost:3000'));
+  const server = app.listen(PUERTO, () => console.log('App de prueba en http://localhost:' + PUERTO));
 
   const limpiar = async () => {
     server.close();

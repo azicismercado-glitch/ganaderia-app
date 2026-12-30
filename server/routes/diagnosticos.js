@@ -5,7 +5,7 @@ const { STAGE_LABELS, STAGE_ROLE, stageIndex } = require('../constants');
 const { huella, limiteFirma } = require('../seguridad');
 const { getScope, visibleClause, requireDiagnosticoVisible } = require('../access');
 const { sendEmailNotif } = require('../mailer');
-const { generarDiagnosticoPDF } = require('../pdfDiagnostico');
+const { generarDiagnosticoPDF, pngDecodeOk } = require('../pdfDiagnostico');
 const { generarConformidadPDF } = require('../conformidadPDF');
 const { generateConformidadDraft } = require('../informe');
 const { listarVisitas } = require('./seguimiento');
@@ -14,6 +14,12 @@ const motor = require('../../form/motor');
 const router = express.Router();
 router.use(requireAuth);
 router.param('id', requireDiagnosticoVisible);
+
+// La firma dibujada tiene que ser un PNG que se pueda leer.
+function firmaValida(imagen) {
+  const m = /^data:image\/png;base64,(.+)$/.exec(String(imagen || ''));
+  return !!m && pngDecodeOk(Buffer.from(m[1], 'base64'));
+}
 
 const canEdit = (req, diag) => req.user.role === 'tecnico' && diag.doc_status === 'borrador';
 
@@ -137,9 +143,10 @@ router.put('/:id/data', async (req, res, next) => {
     const nueva = req.body && req.body.data;
     if (!nueva || typeof nueva !== 'object') return res.status(400).json({ error: 'Falta el cuerpo "data"' });
     const { rows } = await db.query(
-      'UPDATE diagnosticos SET data = $1, updated_at = now() WHERE id = $2 RETURNING *',
+      `UPDATE diagnosticos SET data = $1, updated_at = now() WHERE id = $2 AND doc_status = 'borrador' RETURNING *`,
       [nueva, diag.id]
     );
+    if (!rows[0]) return res.status(403).json({ error: 'El diagnóstico está bloqueado para edición.' });
     res.json(await fullPayload(rows[0]));
   } catch (e) { next(e); }
 });
@@ -263,6 +270,10 @@ router.post('/:id/firmar', limiteFirma, async (req, res, next) => {
     }
 
     // --- validar ---
+    if (!firmaValida(signatureImage)) return res.status(400).json({ error: 'Falta la firma dibujada.' });
+    if (req.user.role === 'cfi' && !String(diag.informe_conformidad || '').trim()) {
+      return res.status(400).json({ error: 'Falta redactar la Conformidad Técnica antes de validar.' });
+    }
     const nFotos = await fotosCount(diag.id);
     const data = motor.normalizar(diag.data);
     if (req.user.role === 'tecnico') {

@@ -47,9 +47,17 @@ async function puedeEditar(id, req) {
 }
 
 const leer = (data, doc) => (doc.anidado ? (data[doc.campo] || {})[doc.anidado] : data[doc.campo]);
-function escribir(data, doc, valor) {
-  if (!doc.anidado) return { ...data, [doc.campo]: valor };
-  return { ...data, [doc.campo]: { ...(data[doc.campo] || { puntos: [] }), [doc.anidado]: valor } };
+// Escribe SOLO el campo del adjunto, en una sola operación. La subida tarda
+// unos segundos: si se regrabara todo "data" con lo leído al principio, se
+// pisaría lo que el técnico cargó mientras tanto.
+async function escribir(id, doc, valor) {
+  const base = doc.anidado
+    ? `CASE WHEN jsonb_typeof(data->$2::text) = 'object' THEN data ELSE jsonb_set(data, ARRAY[$2::text], '{"puntos":[]}'::jsonb) END`
+    : 'data';
+  const ruta = doc.anidado ? 'ARRAY[$2::text, $4::text]' : 'ARRAY[$2::text]';
+  const params = [id, doc.campo, JSON.stringify(valor)];
+  if (doc.anidado) params.push(doc.anidado);
+  await db.query(`UPDATE diagnosticos SET data = jsonb_set(${base}, ${ruta}, $3::jsonb), updated_at = now() WHERE id = $1`, params);
 }
 
 for (const doc of DOCUMENTOS) {
@@ -80,7 +88,7 @@ for (const doc of DOCUMENTOS) {
           folder: `ganaderia-app/${id}`, publicId: `${doc.prefijo}-${Date.now()}${ext}`, mimetype: req.file.mimetype
         });
         const archivo = { filename: subida.public_id, originalName: req.file.originalname, mimetype: req.file.mimetype, url: subida.secure_url };
-        await db.query('UPDATE diagnosticos SET data = $1, updated_at = now() WHERE id = $2', [escribir(rows[0].data, doc, archivo), id]);
+        await escribir(id, doc, archivo);
         res.status(201).json({ ok: true, archivo });
       } catch (e) { next(e); }
     });
@@ -94,7 +102,7 @@ for (const doc of DOCUMENTOS) {
       if (!rows[0]) return res.status(404).json({ error: 'No encontrado' });
       const prev = leer(rows[0].data, doc);
       if (prev && prev.filename) borrar(prev.filename).catch(() => {});
-      await db.query('UPDATE diagnosticos SET data = $1, updated_at = now() WHERE id = $2', [escribir(rows[0].data, doc, null), id]);
+      await escribir(id, doc, null);
       res.json({ ok: true });
     } catch (e) { next(e); }
   });

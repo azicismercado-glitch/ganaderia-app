@@ -18,7 +18,7 @@ const motor = require('../../form/motor');
 const { DOCUMENTOS } = require('./documentos');
 
 const router = express.Router();
-router.use(requireAuth);
+const LIMITE_IMPORT = '80mb';
 
 // Separa un dataUrl en tipo y bytes. Un archivo sin tipo conocido (un KMZ,
 // por ejemplo) llega como "data:;base64,...", así que el tipo puede venir
@@ -37,7 +37,7 @@ function escribirAnidado(data, doc, valor) {
   });
 }
 
-router.post('/import', requireRole('tecnico'), async (req, res, next) => {
+router.post('/import', requireAuth, requireRole('tecnico'), express.json({ limit: LIMITE_IMPORT }), async (req, res, next) => {
   try {
     const payload = req.body || {};
     const data = payload.data;

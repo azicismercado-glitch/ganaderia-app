@@ -14,10 +14,14 @@ if (!process.env.JWT_SECRET) {
   process.exit(1);
 }
 
+// Detrás del proxy de Render/Azure, la IP del usuario viene en una cabecera.
+app.set('trust proxy', Number(process.env.TRUST_PROXY || (process.env.NODE_ENV === 'production' ? 1 : 0)));
+
 app.use(cabeceras());
 app.use(cors(corsOpciones()));
-// 20mb: el import de un diagnóstico cargado sin conexión puede traer varias
-// fotos embebidas en base64.
+// La importación va antes: trae fotos y adjuntos embebidos, así que lee el
+// cuerpo con su propio límite, y recién después de validar la sesión.
+app.use('/api/diagnosticos', require('./routes/importar'));
 app.use(express.json({ limit: '20mb' }));
 
 // La definición del formulario, servida como script para el navegador.
@@ -32,7 +36,6 @@ app.get('/offline/diagnostico-offline.html', cabecerasOffline(), (req, res) => {
 });
 
 app.use('/api/auth', require('./routes/auth'));
-app.use('/api/diagnosticos', require('./routes/importar'));
 app.use('/api/diagnosticos', require('./routes/diagnosticos'));
 app.use('/api/diagnosticos', require('./routes/fotos'));
 app.use('/api/diagnosticos', require('./routes/documentos'));
@@ -47,6 +50,9 @@ app.use(express.static(path.join(__dirname, '..', 'public'), {
 
 // eslint-disable-next-line no-unused-vars
 app.use((err, req, res, next) => {
+  if (err.type === 'entity.too.large') {
+    return res.status(413).json({ error: 'El archivo es demasiado grande para importarlo. Probá quitando algún adjunto pesado.' });
+  }
   console.error(err);
   res.status(500).json({ error: err.message || 'Error interno del servidor' });
 });

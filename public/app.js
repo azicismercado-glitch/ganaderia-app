@@ -38,13 +38,18 @@ async function api(path, opts) {
   try { body = txt ? JSON.parse(txt) : null; } catch (e) { body = { error: txt }; }
   if (!res.ok) {
     const err = new Error((body && body.error) || 'Error ' + res.status);
-    err.status = res.status; err.faltan = body && body.faltan;
+    err.status = res.status; err.faltan = body && body.faltan; err.codigo = body && body.codigo;
     throw err;
   }
   return body;
 }
 function manejarErrorSesion(e) {
   if (e.status === 401) { cerrarSesion(); return true; }
+  if (e.codigo === 'CAMBIAR_CLAVE') {
+    guardarSesion(state.token, Object.assign({}, state.user, { debeCambiarClave: true }));
+    render();
+    return true;
+  }
   showToast(e.message, true);
   return false;
 }
@@ -57,11 +62,38 @@ function guardarSesion(token, user) {
 function cerrarSesion() {
   state.token = null; state.user = null; state.view = 'home';
   state.currentDiag = null; state.currentId = null;
+  darPorGuardado(); informePendiente = null;
   localStorage.removeItem('token'); localStorage.removeItem('user');
   render();
 }
 
+async function salir() { if (!state.currentDiag || await guardarAntesDeSalir()) cerrarSesion(); }
+
 // -------------------------------------------------------------- render -----
+// Al redibujar se rehacen los campos: si el técnico estaba escribiendo en uno,
+// se le devuelve el cursor donde estaba.
+function campoConFoco() {
+  const el = document.activeElement;
+  if (!el || !el.dataset || !el.dataset.ac || !/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return null;
+  const sel = '[data-ac="' + CSS.escape(el.dataset.ac) + '"]' + ['k', 'i', 'sk', 'f', 'c'].filter((a) => el.dataset[a] !== undefined)
+    .map((a) => `[data-${a}="${CSS.escape(el.dataset[a])}"]`).join('');
+  let pos = null;
+  try { pos = el.selectionStart; } catch (e) { /* los numéricos no tienen */ }
+  return { sel, pos };
+}
+function devolverFoco(foco) {
+  const el = foco && document.querySelector(foco.sel);
+  if (!el) return;
+  el.focus({ preventScroll: true });
+  if (foco.pos !== null) { el.setSelectionRange(foco.pos, foco.pos); return; }
+  // Un campo numérico no deja ubicar el cursor y al enfocarlo queda al
+  // principio: se lo pasa un instante a texto para mandarlo al final.
+  if (el.type === 'number') {
+    el.type = 'text';
+    el.setSelectionRange(el.value.length, el.value.length);
+    el.type = 'number';
+  }
+}
 async function render() {
   const login = document.getElementById('loginScreen');
   const app = document.getElementById('mainApp');
@@ -82,10 +114,13 @@ async function render() {
   const root = document.getElementById('viewRoot');
   if (state.view === 'home') {
     try { state.diags = await api('/diagnosticos'); } catch (e) { if (manejarErrorSesion(e)) return; }
+    if (state.view !== 'home') return; // se abrió un diagnóstico mientras cargaba la lista
     root.innerHTML = pantallaHome();
   } else {
+    const foco = campoConFoco();
     root.innerHTML = pantallaDetalle();
     prepararCanvas();
+    devolverFoco(foco);
   }
   document.getElementById('reauthOverlay').innerHTML = state.reauth ? overlayReauth() : '';
 }
@@ -140,7 +175,7 @@ async function cambiarClave() {
 
 const badgeUsuario = () => `<div class="user-badge">
   <span><b>${esc(state.user.nombre)}</b> · ${esc(state.user.rolLabel)}</span>
-  <button class="btn-ghost"${ac('cerrarSesion')}><i class="ti ti-logout"></i> Salir</button>
+  <button class="btn-ghost"${ac('salir')}><i class="ti ti-logout"></i> Salir</button>
 </div>`;
 
 // --------------------------------------------------------------- home ------
@@ -178,6 +213,7 @@ function pantallaHome() {
 async function crearDiag() {
   try {
     const d = await api('/diagnosticos', { method: 'POST' });
+    darPorGuardado();
     state.currentDiag = d; state.currentId = d.id; state.view = 'detail'; state.activeTab = 'estab';
     render();
   } catch (e) { manejarErrorSesion(e); }
@@ -185,11 +221,17 @@ async function crearDiag() {
 async function abrirDiag(id) {
   try {
     const d = await api('/diagnosticos/' + id);
+    darPorGuardado();
     state.currentDiag = d; state.currentId = Number(id); state.view = 'detail'; state.activeTab = 'estab';
     render();
   } catch (e) { manejarErrorSesion(e); }
 }
-function irAHome() { state.view = 'home'; state.currentId = null; state.currentDiag = null; render(); }
+async function irAHome() {
+  if (state.currentDiag && !(await guardarAntesDeSalir())) return;
+  darPorGuardado(); informePendiente = null;
+  state.view = 'home'; state.currentId = null; state.currentDiag = null; state.visitaForm = null;
+  render();
+}
 
 // Importa el .json que exporta el formulario sin conexión. Las fotos y los
 // adjuntos viajan en base64 adentro del archivo; los sube el servidor.
@@ -209,6 +251,13 @@ async function importarOffline(input) {
     return;
   }
   showToast('Importando…');
+  // Archivos exportados con una versión anterior pueden traer fotos enteras.
+  for (const foto of (Array.isArray(payload.fotos) ? payload.fotos : [])) {
+    const blob = foto && foto.dataUrl && RENDER.dataUrlABlob(foto.dataUrl);
+    if (!blob) continue;
+    const liviana = await RENDER.achicarImagen(blob, RENDER.LADO_FOTO);
+    if (liviana !== blob) { foto.dataUrl = await RENDER.aDataUrl(liviana); foto.mimetype = 'image/jpeg'; }
+  }
   try {
     const r = await api('/diagnosticos/import', { method: 'POST', body: JSON.stringify(payload) });
     const partes = [`Diagnóstico importado`];
@@ -237,7 +286,10 @@ function pantallaDetalle() {
   // contenido de la solapa se arma antes que el cartel de bloqueo, así que
   // si no se fija acá queda el valor de la pantalla anterior y los campos
   // de un diagnóstico ya firmado aparecen habilitados.
-  puedeEditar();
+  if (puedeEditar()) {
+    d.completeness = MOTOR.completeness(d.data, d.fotos.length);
+    d.validacion = MOTOR.validar(d.data, d.fotos.length);
+  }
   const vis = solapasVisibles();
   if (!vis.some((s) => s.id === state.activeTab)) state.activeTab = vis[0].id;
 
@@ -313,22 +365,65 @@ function contenidoSolapa(d) {
 }
 
 // ------------------------------------------------------------ guardado -----
+// Lo que hay en pantalla manda: la respuesta del servidor nunca reemplaza los
+// datos cargados. Cada cambio suma uno a "cambios"; "guardado" es hasta cuál
+// llegó el servidor. Los guardados van de a uno, para que no lleguen cruzados.
 let guardarTimer = null;
+let cambios = 0;
+let guardado = 0;
+let envioEnCurso = null;
+let otraVuelta = false;
+const haySinGuardar = () => cambios !== guardado;
+const darPorGuardado = () => { clearTimeout(guardarTimer); guardado = cambios; };
 function programarGuardado() {
+  cambios++;
   clearTimeout(guardarTimer);
   guardarTimer = setTimeout(guardarYa, 500);
 }
-async function guardarYa() {
+// Manda lo pendiente. Devuelve true si al terminar quedó todo guardado.
+function guardarYa() {
   clearTimeout(guardarTimer);
-  if (!puedeEditar()) return;
-  try {
-    state.currentDiag = await api('/diagnosticos/' + state.currentId + '/data', {
-      method: 'PUT', body: JSON.stringify({ data: dat() })
-    });
-    showToast('Borrador guardado');
-  } catch (e) { manejarErrorSesion(e); }
+  if (envioEnCurso) { otraVuelta = true; return envioEnCurso; }
+  if (!haySinGuardar() || !puedeEditar()) return Promise.resolve(true);
+  envioEnCurso = enviarCambios().finally(() => { envioEnCurso = null; });
+  return envioEnCurso;
 }
-const guardarYRedibujar = () => guardarYa().then(render);
+async function enviarCambios() {
+  const diag = state.currentDiag;
+  try {
+    do {
+      otraVuelta = false;
+      const hasta = cambios;
+      const r = await api('/diagnosticos/' + diag.id + '/data', { method: 'PUT', body: JSON.stringify({ data: diag.data }) });
+      guardado = hasta;
+      delete r.data;
+      Object.assign(diag, r);
+    } while (otraVuelta && haySinGuardar());
+    showToast('Borrador guardado');
+    return true;
+  } catch (e) {
+    if (e.status && e.status < 500) { manejarErrorSesion(e); return false; }
+    // Sin conexión o servidor caído: no se pierde nada mientras la página siga abierta.
+    showToast('Todavía no se pudo guardar. Se reintenta solo, no cierres la página.', true);
+    clearTimeout(guardarTimer);
+    guardarTimer = setTimeout(guardarYa, 5000);
+    return false;
+  }
+}
+// Antes de dejar el diagnóstico. false = quedó algo sin guardar y no se sale.
+async function guardarAntesDeSalir() {
+  const ok = (await guardarYa()) && (await guardarInformeYa());
+  return ok || confirm('Hay cambios que no se pudieron guardar. Si salís ahora se pierden. ¿Salir igual?');
+}
+window.addEventListener('beforeunload', (e) => {
+  if (haySinGuardar() || informePendiente !== null) { e.preventDefault(); e.returnValue = ''; }
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && state.currentDiag) { guardarYa(); guardarInformeYa(); }
+});
+// Para los cambios que muestran u ocultan campos: se redibuja en el acto, sin
+// esperar al servidor.
+function guardarYRedibujar() { cambios++; render(); return guardarYa(); }
 // Actualiza totales y calculados sin rehacer el HTML (ver ACCIONES.change).
 const refrescar = () => { if (state.currentDiag) RENDER.refrescarDerivados(document, dat()); };
 
@@ -416,24 +511,42 @@ function alternarRep(k, i, sk, v) {
 }
 
 // ------------------------------------------------------------ archivos -----
+function ponerArchivo(diag, ruta, archivo) {
+  const { k, anidado } = RENDER.campoDeRuta(ruta);
+  if (anidado) diag.data[k] = Object.assign({ puntos: [] }, diag.data[k] || {}, { [anidado]: archivo });
+  else diag.data[k] = archivo;
+  if (state.currentDiag === diag) guardarYRedibujar();
+}
 async function subirArchivo(ruta, input) {
   const f = input.files && input.files[0];
   if (!f) return;
-  const fd = new FormData();
-  fd.append('archivo', f);
+  const diag = dg();
   try {
-    await api(`/diagnosticos/${state.currentId}/${ruta}`, { method: 'POST', body: fd });
+    showToast('Subiendo…');
+    const liviano = await RENDER.achicarImagen(f, RENDER.LADO_DOCUMENTO);
+    const fd = new FormData();
+    fd.append('archivo', liviano, liviano === f ? f.name : f.name.replace(/\.[^.]+$/, '') + '.jpg');
+    const r = await api(`/diagnosticos/${diag.id}/${ruta}`, { method: 'POST', body: fd });
+    ponerArchivo(diag, ruta, r.archivo);
     showToast('Archivo cargado');
-    await recargarDiag();
   } catch (e) { manejarErrorSesion(e); input.value = ''; }
 }
 async function quitarArchivo(ruta) {
-  try { await api(`/diagnosticos/${state.currentId}/${ruta}`, { method: 'DELETE' }); await recargarDiag(); }
+  const diag = dg();
+  try { await api(`/diagnosticos/${diag.id}/${ruta}`, { method: 'DELETE' }); ponerArchivo(diag, ruta, null); }
   catch (e) { manejarErrorSesion(e); }
 }
+// Trae fotos, visitas, firmas e historial. Si se está editando, los datos del
+// formulario quedan como están en pantalla.
 async function recargarDiag() {
-  try { state.currentDiag = await api('/diagnosticos/' + state.currentId); render(); }
-  catch (e) { manejarErrorSesion(e); }
+  const diag = dg();
+  try {
+    const r = await api('/diagnosticos/' + diag.id);
+    if (state.currentDiag !== diag) return;
+    if (puedeEditar()) delete r.data;
+    Object.assign(diag, r);
+    render();
+  } catch (e) { manejarErrorSesion(e); }
 }
 
 // ------------------------------------------------------------ GPS ----------
@@ -506,13 +619,15 @@ function solapaFotos(d) {
 async function subirFoto(slot, input) {
   const f = input.files && input.files[0];
   if (!f) return;
-  const fd = new FormData();
-  fd.append('foto', f);
+  const diag = dg();
   try {
-    const p = await gpsActual().catch(() => null);
+    showToast('Subiendo la foto…');
+    const [liviana, p] = await Promise.all([RENDER.achicarImagen(f, RENDER.LADO_FOTO), gpsActual().catch(() => null)]);
+    const fd = new FormData();
+    fd.append('foto', liviana, 'foto.jpg');
     if (p) { fd.append('lat', p.lat); fd.append('lng', p.lng); }
-    await api(`/diagnosticos/${state.currentId}/fotos/${slot}`, { method: 'POST', body: fd });
-    await recargarDiag();
+    await api(`/diagnosticos/${diag.id}/fotos/${slot}`, { method: 'POST', body: fd });
+    if (state.currentDiag === diag) await recargarDiag();
   } catch (e) { manejarErrorSesion(e); }
 }
 async function borrarFoto(slot) {
@@ -718,18 +833,29 @@ function informeCFI(d) {
 }
 async function generarInforme() {
   try {
+    clearTimeout(informeTimer); informePendiente = null;
     const r = await api(`/diagnosticos/${state.currentId}/informe/generar`, { method: 'POST' });
     state.currentDiag.informeConformidad = r.informeConformidad;
     render();
   } catch (e) { manejarErrorSesion(e); }
 }
 let informeTimer = null;
+let informePendiente = null; // texto que todavía no llegó al servidor
 function guardarInforme(texto) {
   state.currentDiag.informeConformidad = texto;
+  informePendiente = texto;
   clearTimeout(informeTimer);
-  informeTimer = setTimeout(() => {
-    api(`/diagnosticos/${state.currentId}/informe`, { method: 'PUT', body: JSON.stringify({ texto }) }).catch(manejarErrorSesion);
-  }, 600);
+  informeTimer = setTimeout(guardarInformeYa, 600);
+}
+async function guardarInformeYa() {
+  clearTimeout(informeTimer);
+  if (informePendiente === null || !state.currentId) return true;
+  const texto = informePendiente;
+  try {
+    await api(`/diagnosticos/${state.currentId}/informe`, { method: 'PUT', body: JSON.stringify({ texto }) });
+    if (informePendiente === texto) informePendiente = null;
+    return true;
+  } catch (e) { manejarErrorSesion(e); return false; }
 }
 
 // --- canvas de firma ---
@@ -772,6 +898,9 @@ function pedirFirma(rol, accion) {
   const obs = obsEl ? obsEl.value.trim() : '';
   if (accion === 'rechazar' && !obs) { showToast('Para devolver, contá el motivo en observaciones.', true); return; }
   if (accion === 'validar' && !canvasTieneDibujo(rol)) { showToast('Dibujá tu firma antes de continuar.', true); return; }
+  if (accion === 'validar' && rol === 'cfi' && !String(dg().informeConformidad || '').trim()) {
+    showToast('Falta redactar la Conformidad Técnica antes de validar.', true); return;
+  }
   const c = document.getElementById('canvas-' + rol);
   state.reauth = { rol, accion, observaciones: obs, imagen: accion === 'validar' && c ? c.toDataURL('image/png') : null, error: '' };
   render();
@@ -794,6 +923,8 @@ async function confirmarFirma() {
   const r = state.reauth;
   if (!r) return;
   const password = document.getElementById('reauthPass').value;
+  // Se firma lo que está en pantalla: lo pendiente tiene que llegar antes.
+  if (!(await guardarYa()) || !(await guardarInformeYa())) return;
   let geo = 'Sin geolocalización';
   try { const p = await gpsActual(); geo = `${p.lat}, ${p.lng}`; } catch (e) { /* firmar sin GPS es válido */ }
   try {
@@ -801,6 +932,7 @@ async function confirmarFirma() {
       method: 'POST',
       body: JSON.stringify({ action: r.accion, password, observaciones: r.observaciones, signatureImage: r.imagen, geo })
     });
+    darPorGuardado();
     state.reauth = null;
     showToast(r.accion === 'validar' ? 'Diagnóstico firmado' : 'Diagnóstico devuelto');
   } catch (e) {
@@ -825,6 +957,7 @@ function solapaHistorial(d) {
 // ---------------------------------------------------------------- varios ---
 async function bajarPDF(id) {
   try {
+    if (!(await guardarYa())) return;
     const res = await fetch(`/api/diagnosticos/${id}/pdf`, { headers: { Authorization: 'Bearer ' + state.token } });
     if (!res.ok) throw new Error('No se pudo generar el PDF');
     const a = document.createElement('a');
@@ -849,7 +982,7 @@ function showToast(msg, esError) {
 const num = (x) => Number(x);
 const ACCIONES = {
   click: {
-    entrar, cambiarClave, cerrarSesion, crearDiag, irAHome, cancelarReauth, confirmarFirma, generarInforme,
+    entrar, cambiarClave, cerrarSesion, salir, crearDiag, irAHome, cancelarReauth, confirmarFirma, generarInforme,
     abrirDiag: (p) => abrirDiag(num(p.id)),
     irSolapa: (p) => irSolapa(p.tab),
     bajarPDF: (p) => bajarPDF(num(p.id)),

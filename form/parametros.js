@@ -22,26 +22,28 @@ const ECORREGIONES = [
 ];
 
 // --- Equivalente Vaca (EV) por categoría --------------------------------
-// Fuente: Cocimano, Lange y Menvielle (1975), "Estudio sobre equivalencias
-// ganaderas" — la referencia estándar en Argentina. 1 EV = requerimiento
-// anual de una vaca de 400 kg que gesta y cría un ternero hasta el destete a
-// los 6 meses, forraje del ternero incluido; equivale a un novillo de 410 kg
-// que aumenta 500 g/día.
+// Fuente: "Equivalencias ganaderas" (Sitio Argentino de Producción Animal),
+// que reúne las tablas de Cocimano, Lange y Menvielle (1975) y los valores
+// simplificados que se usan en la EEA INTA Balcarce. De esta última lista
+// salen los coeficientes de abajo, salvo donde se aclara.
 //
-// OJO: las tablas originales dan el EV en función del PESO y la GANANCIA
-// DIARIA, no un número fijo por categoría. Lo de abajo es la simplificación
-// de rodeo que usa el propio trabajo en su ejemplo. Sirve para un diagnóstico;
-// no reemplaza el cálculo por peso cuando hace falta precisión.
+// 1 EV = requerimiento anual de una vaca de 400 kg que gesta y cría un
+// ternero hasta el destete, INCLUIDO el forraje que come el ternero. Por eso
+// el ternero al pie vale 0: ya está contado en la vaca.
+//
+// Las tablas completas dan el EV por peso y ganancia diaria; esto es la
+// simplificación por categoría, suficiente para un diagnóstico.
 const EQUIVALENCIAS_EV = {
-  'Vacas': 1.00,            // verificado — animal de referencia
-  'Vaquillonas': 0.75,      // Cocimano: 0,70 de 1-2 años y 0,80 de 2-3; acá el punto medio
-  'Toros': 1.30,            // verificado
-  'Terneros/as': 0.60,      // verificado — ternera de destete a 1 año
-  'Novillitos': 0.70,       // [A CONFIRMAR] no verificado contra la tabla original
-  'Novillos': 1.00,         // verificado — 410 kg con 500 g/día de ganancia
-  'Vacas de refugo': 0.90   // [A CONFIRMAR] no verificado contra la tabla original
+  'Vacas': 1.00,
+  'Vaquillonas': 0.75,             // la fuente da 0,7 (1 a 2 años) y 0,8 (más de 2): punto medio
+  'Toros': 1.30,
+  'Terneros/as al pie': 0,         // incluido en la vaca
+  'Terneros/as': 0.60,             // desde el destete hasta 1 año
+  'Novillitos': 0.70,              // de 1 a 2 años
+  'Novillos': 0.80,                // más de 2 años o de 300 kg
+  'Novillos en terminación': 1.00, // engorde, desde los 400 kg
+  'Vacas de refugo': 0.90          // [A CONFIRMAR] el ejemplo de la fuente usa 1,0
 };
-// Quedan dos categorías sin verificar; el resto sale de Cocimano et al. 1975.
 const EV_A_CONFIRMAR = false;
 
 // --- Carga animal de referencia por ecorregión (EV/ha)  [A CONFIRMAR] ------
@@ -143,7 +145,7 @@ const ISE_ESTRUCTURA = { k: 'iseEstructura', label: 'Estructura', puntos: [20, 1
 
 // Tramos de lectura del índice, textuales del documento de Córdoba.
 const ISE_INTERPRETACION = [
-  { desde: 60, etiqueta: 'Campo regenerado', texto: 'Procesos ecosistémicos muy cerca del potencial de la ecorregión. Continuar o mejorar el manejo actual.' },
+  { masDe: 60, etiqueta: 'Campo regenerado', texto: 'Procesos ecosistémicos muy cerca del potencial de la ecorregión. Continuar o mejorar el manejo actual.' },
   { desde: 30, etiqueta: 'Leve a moderadamente por debajo', texto: 'Los procesos ecosistémicos están leve a moderadamente por debajo del potencial de la ecorregión. Puede mejorar con manejo adecuado.' },
   { desde: 0, etiqueta: 'Moderadamente alejado', texto: 'Los procesos ecosistémicos están moderadamente alejados del potencial de la ecorregión. Se observa importante potencial de mejora.' },
   { desde: -30, etiqueta: 'Campo en degradación', texto: 'Procesos ecosistémicos severamente alejados del potencial de la ecorregión. Se requieren cambios urgentes en el manejo.' },

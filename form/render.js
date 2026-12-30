@@ -29,6 +29,54 @@ const setEditable = (v) => { editable = !!v; };
 const puedeEditar = () => editable;
 
 const rutaDe = (k) => k.replace(/[A-Z]/g, (ch) => '-' + ch.toLowerCase());
+// El camino inverso: de la ruta de un adjunto al campo donde se guarda.
+function campoDeRuta(ruta) {
+  let anidado = null, r = ruta;
+  if (r.endsWith('-kmz')) { anidado = 'archivo'; r = r.slice(0, -4); }
+  return { k: r.replace(/-([a-z])/g, (m, c) => c.toUpperCase()), anidado };
+}
+
+// ============================================================================
+// IMÁGENES — una foto de celular pesa de 3 a 8 MB y alcanza con mucho menos.
+// ============================================================================
+const aDataUrl = (blob) => new Promise((ok, mal) => {
+  const fr = new FileReader();
+  fr.onload = () => ok(fr.result);
+  fr.onerror = () => mal(new Error('No se pudo leer el archivo.'));
+  fr.readAsDataURL(blob);
+});
+function dataUrlABlob(dataUrl) {
+  const m = /^data:([^;,]*)[^,]*;base64,(.+)$/.exec(dataUrl);
+  if (!m) return null;
+  const bin = atob(m[2]), bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type: m[1] || 'application/octet-stream' });
+}
+// Achica una imagen para que el lado mayor no pase de "lado" píxeles. Si no
+// es una imagen, ya es liviana o el navegador no la entiende, vuelve igual.
+function achicarImagen(archivo, lado) {
+  if (!/^image\//.test(archivo.type) || archivo.size < 400 * 1024) return Promise.resolve(archivo);
+  return new Promise((ok) => {
+    const url = URL.createObjectURL(archivo);
+    const img = new Image();
+    const listo = (r) => { URL.revokeObjectURL(url); ok(r && r.size < archivo.size ? r : archivo); };
+    img.onerror = () => listo(null);
+    img.onload = () => {
+      try {
+        const f = Math.min(1, lado / Math.max(img.naturalWidth, img.naturalHeight));
+        const c = document.createElement('canvas');
+        c.width = Math.round(img.naturalWidth * f); c.height = Math.round(img.naturalHeight * f);
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+        ctx.drawImage(img, 0, 0, c.width, c.height);
+        c.toBlob(listo, 'image/jpeg', 0.8);
+      } catch (e) { listo(null); }
+    };
+    img.src = url;
+  });
+}
+const LADO_FOTO = 1600;      // fotos del establecimiento
+const LADO_DOCUMENTO = 2400; // análisis y presupuestos fotografiados: que se lean
 
 // Arma los atributos de una acción: ac('setChip',{k:'x',v:'Sí'}) produce
 // ' data-ac="setChip" data-k="x" data-v="Sí"'. Todo escapado.
@@ -183,7 +231,7 @@ function tablaFija(c, d) {
       const attrs = ac('setTablaFija', { k: c.k, f, c: col.k, una: unaCol ? '1' : '' });
       return `<td><input type="${col.tipo === 'numero' ? 'number' : 'text'}" step="any" value="${esc(val)}" ${dis}${attrs}></td>`;
     }).join('');
-    return `<tr><td style="white-space:nowrap">${esc(f)}</td>${celdas}</tr>`;
+    return `<tr><td style="min-width:130px">${esc(MOTOR.etiquetaFila(c, f))}</td>${celdas}</tr>`;
   }).join('');
   let total = '';
   if (c.totalizar) {
@@ -408,7 +456,8 @@ function areaHa(pts) {
 }
 
 module.exports = {
-  escH, esc, ac, despachador, setEditable, puedeEditar, rutaDe,
+  escH, esc, ac, despachador, setEditable, puedeEditar, rutaDe, campoDeRuta,
+  aDataUrl, dataUrlABlob, achicarImagen, LADO_FOTO, LADO_DOCUMENTO,
   renderCampo, chip, tablaFija, tablaDinamica, repetidor, grillaIndicadores, widgetArchivo, widgetContorno,
   agruparEnFilas, panelAvisos, areaHa, refrescarDerivados
 };

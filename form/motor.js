@@ -95,6 +95,9 @@ function normalizar(d) {
   return d;
 }
 
+// Texto visible de una fila de tabla fija (la clave guardada puede ser otra).
+const etiquetaFila = (campo, fila) => (campo.etiquetasFilas || {})[fila] || fila;
+
 // --- valor cargado de un campo (incluye calculados) ------------------------
 // "item" se pasa cuando el campo vive dentro de un repetidor: así un campo
 // calculado puede operar sobre su propio sitio y no sobre todo el formulario.
@@ -207,7 +210,7 @@ function textoDe(campo, d) {
       return campo.otro && has(det) ? `${v} (${det})` : String(v);
     }
     case 'tablaFija':
-      return (campo.filas || []).filter((f) => has(v[f])).map((f) => `${f}: ${v[f]}`).join(' · ');
+      return (campo.filas || []).filter((f) => has(v[f])).map((f) => `${etiquetaFila(campo, f)}: ${v[f]}`).join(' · ');
     case 'contorno': {
       const partes = [];
       if (v.archivo) partes.push(`archivo ${v.archivo.originalName || ''}`.trim());
@@ -228,7 +231,7 @@ function textoDe(campo, d) {
 }
 
 module.exports = {
-  has, visible, solapasVisibles, recorrerCampos,
+  has, etiquetaFila, visible, solapasVisibles, recorrerCampos,
   emptyData, normalizar, valorInicial, valorDe, campoCompleto,
   validar, missingForSign, completeness, textoDe
 };

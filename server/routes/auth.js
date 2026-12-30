@@ -1,8 +1,8 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const db = require('../db');
-const { signToken, requireAuth } = require('../auth');
-const { limiteLogin } = require('../seguridad');
+const { signToken, requireSesion } = require('../auth');
+const { limiteLogin, limiteClave } = require('../seguridad');
 
 const router = express.Router();
 
@@ -31,7 +31,7 @@ router.post('/login', limiteLogin, async (req, res) => {
 });
 
 // Cambio de contraseña (obligatorio en el primer ingreso).
-router.post('/cambiar-clave', requireAuth, async (req, res) => {
+router.post('/cambiar-clave', requireSesion, limiteClave, async (req, res) => {
   const { claveActual, claveNueva } = req.body || {};
   const { rows } = await db.query('SELECT * FROM users WHERE id = $1', [req.user.id]);
   const user = rows[0];
@@ -50,7 +50,7 @@ router.post('/cambiar-clave', requireAuth, async (req, res) => {
   res.json({ ok: true, token: signToken(r2[0]), user: publico(r2[0]) });
 });
 
-router.get('/me', requireAuth, async (req, res) => {
+router.get('/me', requireSesion, async (req, res) => {
   const { rows } = await db.query('SELECT * FROM users WHERE id = $1', [req.user.id]);
   if (!rows[0]) return res.status(401).json({ error: 'Sesión inválida' });
   res.json({ user: publico(rows[0]) });

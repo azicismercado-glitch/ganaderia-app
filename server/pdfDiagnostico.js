@@ -186,9 +186,9 @@ function generarDiagnosticoPDF({ data, docStatus, signatures, visitas, validacio
               // repetir la etiqueta del campo en cada renglón.
               if (unaCol) {
                 s.sub(campo.label);
-                filas.forEach((f) => s.kv(f, dato(f), cols[0].unidad || cols[0].label.toLowerCase()));
+                filas.forEach((f) => s.kv(motor.etiquetaFila(campo, f), dato(f), cols[0].unidad || cols[0].label.toLowerCase()));
               } else {
-                s.rows(['Detalle', ...cols.map((c) => c.label)], filas.map((f) => [f, ...cols.map((c) => dato(f)[c.k])]));
+                s.rows(['Detalle', ...cols.map((c) => c.label)], filas.map((f) => [motor.etiquetaFila(campo, f), ...cols.map((c) => dato(f)[c.k])]));
               }
               if (campo.totalizar) {
                 const total = filas.reduce((acc, f) => acc + (Number(unaCol ? dato(f) : dato(f)[cols[0].k]) || 0), 0);
@@ -290,4 +290,4 @@ function generarDiagnosticoPDF({ data, docStatus, signatures, visitas, validacio
   });
 }
 
-module.exports = { generarDiagnosticoPDF };
+module.exports = { generarDiagnosticoPDF, pngDecodeOk };
