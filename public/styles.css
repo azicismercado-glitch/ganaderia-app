@@ -317,3 +317,15 @@ details.informe-final pre{white-space:pre-wrap; font-family:var(--serif); font-s
 .panel-fila{cursor:pointer;}
 .panel-fila:hover{background:var(--paper);}
 .panel-nombre{font:inherit; font-weight:700; color:var(--green-dark); background:none; border:none; padding:0; text-align:left; cursor:pointer; min-width:150px;}
+
+/* ---------- foto por sitio ---------- */
+.foto-sitio{position:relative; display:flex; align-items:center; justify-content:center; aspect-ratio:4/3; max-width:320px; border:1.5px dashed var(--border); border-radius:10px; background:var(--paper); color:var(--green-dark); font-size:12px; font-weight:700; text-align:center; overflow:hidden;}
+label.foto-sitio{cursor:pointer;}
+.foto-sitio input{position:absolute; inset:0; opacity:0; cursor:pointer;}
+.foto-sitio:focus-within{border-color:var(--green-mid);}
+.foto-sitio.llena{border-style:solid;}
+.foto-sitio a, .foto-sitio img{display:block; width:100%; height:100%;}
+.foto-sitio img{object-fit:cover;}
+.foto-sitio .photo-remove{position:absolute; top:6px; right:6px; width:28px; height:28px; font-size:17px; background:rgba(17,23,51,0.75); color:#fff; border:none; border-radius:50%; cursor:pointer;}
+.foto-par{display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:4px 0 12px;}
+.foto-par .hint{margin-bottom:3px;}

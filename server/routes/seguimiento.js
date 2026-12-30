@@ -5,6 +5,7 @@
 const express = require('express');
 const db = require('../db');
 const { requireAuth } = require('../auth');
+const { esFotoDeSitio } = require('../cloudinary');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -48,7 +49,18 @@ function compararConProyectado(valor, proyectada) {
 // Valida lo que manda el formulario y completa el resultado de cada indicador
 // contra la situación proyectada DECLARADA EN EL DIAGNÓSTICO (no la que mande
 // el navegador), para que la comparación no se pueda alterar.
-function normalizarVisita(body, diagData) {
+const FOTOS_VISITA = ['fotoPanoramica', 'fotoSuelo'];
+function fotosVisita(fotos, diagId) {
+  const out = {};
+  for (const k of FOTOS_VISITA) {
+    const f = fotos && fotos[k];
+    if (!f || !esFotoDeSitio(diagId, f.filename) || !/^https:\/\/res\.cloudinary\.com\//.test(String(f.url))) continue;
+    out[k] = { filename: f.filename, url: f.url, mimetype: String(f.mimetype || ''), lat: f.lat ?? null, lng: f.lng ?? null, fecha: f.fecha || null };
+  }
+  return out;
+}
+
+function normalizarVisita(body, diagData, diagId) {
   const fecha = String(body.fecha || '').trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha) || isNaN(Date.parse(fecha))) return { error: 'Falta la fecha de la visita.' };
 
@@ -78,7 +90,7 @@ function normalizarVisita(body, diagData) {
     .map((s) => {
       const base = sitiosDeclarados.find((x) => x.nombre === s.nombre);
       if (!base) return null;
-      return { nombre: base.nombre, ambiente: base.ambiente || '', mediciones: s.mediciones && typeof s.mediciones === 'object' ? s.mediciones : {} };
+      return { nombre: base.nombre, ambiente: base.ambiente || '', mediciones: s.mediciones && typeof s.mediciones === 'object' ? s.mediciones : {}, fotos: fotosVisita(s.fotos, diagId) };
     })
     .filter(Boolean);
 
@@ -108,7 +120,7 @@ router.post('/:id/seguimiento', async (req, res, next) => {
   try {
     const diag = await cargarDiagParaVisita(req, res);
     if (!diag) return;
-    const v = normalizarVisita(req.body || {}, diag.data);
+    const v = normalizarVisita(req.body || {}, diag.data, diag.id);
     if (v.error) return res.status(400).json({ error: v.error });
     await db.query(
       `INSERT INTO seguimiento_visitas (diagnostico_id, fecha, avance_obra, indicadores, sitios, observaciones, usuario)
@@ -124,7 +136,7 @@ router.put('/:id/seguimiento/:visitaId', async (req, res, next) => {
   try {
     const diag = await cargarDiagParaVisita(req, res);
     if (!diag) return;
-    const v = normalizarVisita(req.body || {}, diag.data);
+    const v = normalizarVisita(req.body || {}, diag.data, diag.id);
     if (v.error) return res.status(400).json({ error: v.error });
     const { rowCount } = await db.query(
       `UPDATE seguimiento_visitas SET fecha=$1, avance_obra=$2, indicadores=$3, sitios=$4, observaciones=$5, updated_at=now()

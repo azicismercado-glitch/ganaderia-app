@@ -6,6 +6,7 @@ const zlib = require('zlib');
 const { SIGNATURE_LABELS, STAGE_LABELS } = require('./constants');
 const { SOLAPAS } = require('../form/definicion');
 const motor = require('../form/motor');
+const { bajarImagen, esFotoDeSitio } = require('./cloudinary');
 
 const BLUE = '#1C2443';
 const ROJO = '#9B1C1C';
@@ -37,7 +38,24 @@ function pngDecodeOk(buf) {
   } catch (e) { return false; }
 }
 
-function generarDiagnosticoPDF({ data, docStatus, signatures, visitas, validacion }) {
+// Baja de Cloudinary las fotos de los sitios y de las visitas, antes de armar
+// el PDF. Devuelve un mapa nombre de archivo -> imagen (o null si no se pudo).
+async function traerFotos(diagId, data, visitas) {
+  const nombres = motor.fotosDeItems(data).map((x) => x.foto.filename);
+  arr(visitas).forEach((v) => arr(v.sitios).forEach((s) => Object.values(s.fotos || {}).forEach((f) => nombres.push(f.filename))));
+  const pendientes = [...new Set(nombres)].filter((f) => esFotoDeSitio(diagId, f));
+  const mapa = {};
+  const tope = AbortSignal.timeout(15000); // para todas juntas
+  while (pendientes.length) {
+    await Promise.all(pendientes.splice(0, 8).map(async (f) => { mapa[f] = await bajarImagen(f, tope); }));
+  }
+  return mapa;
+}
+
+async function generarDiagnosticoPDF(datos) {
+  return armarPDF({ ...datos, fotos: await traerFotos(datos.id, datos.data, datos.visitas) });
+}
+function armarPDF({ data, docStatus, signatures, visitas, validacion, fotos }) {
   const d = motor.normalizar(data || {});
   const sigs = signatures || {};
   const val = validacion || { avisos: [], errores: [] };
@@ -76,6 +94,8 @@ function generarDiagnosticoPDF({ data, docStatus, signatures, visitas, validacio
         rows(headers, items) { if (arr(items).length) lines.push({ t: 'rows', headers, items }); },
         raw(texto) { if (has(texto)) lines.push({ t: 'raw', value: String(texto) }); },
         sub(s) { lines.push({ t: 'sub', value: s }); },
+        // [{ titulo, foto }] — de a dos por renglón.
+        fotos(lista) { if (lista.length) lines.push({ t: 'fotos', lista }); },
         alerta(texto) { if (has(texto)) lines.push({ t: 'alerta', value: String(texto) }); }
       };
       armar(api);
@@ -97,6 +117,27 @@ function generarDiagnosticoPDF({ data, docStatus, signatures, visitas, validacio
           doc.fontSize(9.5).font('Helvetica-BoldOblique').fillColor('#111').text(subPendiente);
           doc.moveDown(0.1);
           subPendiente = null;
+        }
+        if (l.t === 'fotos') {
+          const izq = doc.page.margins.left, ancho = 232, alto = 174;
+          for (let i = 0; i < l.lista.length; i += 2) {
+            checkSpace(alto + 26);
+            const y = doc.y;
+            l.lista.slice(i, i + 2).forEach(({ titulo, foto }, col) => {
+              const x = izq + col * (ancho + 14);
+              const cuando = foto.fecha ? ` — ${fmtDate(foto.fecha).split(',')[0]}` : '';
+              doc.fontSize(8).font('Helvetica-Bold').fillColor('#111').text(titulo + cuando, x, y, { width: ancho, height: 10, ellipsis: true });
+              try {
+                if (!fotos[foto.filename]) throw new Error('sin imagen');
+                doc.image(fotos[foto.filename], x, y + 12, { fit: [ancho, alto] });
+              } catch (e) {
+                doc.fontSize(8).font('Helvetica').fillColor('#666').text('No se pudo incluir la foto. Está disponible en la app.', x, y + 14, { width: ancho });
+              }
+            });
+            doc.fillColor('#111');
+            doc.x = izq; doc.y = y + alto + 20;
+          }
+          continue;
         }
         if (l.t === 'kv') {
           const texto = `${l.value}${l.unidad ? ' ' + l.unidad : ''}`;
@@ -166,13 +207,14 @@ function generarDiagnosticoPDF({ data, docStatus, signatures, visitas, validacio
                 const nombre = it[campo.campoTitulo || 'nombre'] || `${campo.etiquetaItem || 'Ítem'} ${idx + 1}`;
                 s.sub(`${campo.label} — ${nombre}`);
                 for (const sub of campo.campos || []) {
-                  if (sub.tipo === 'nota') continue;
+                  if (sub.tipo === 'nota' || sub.tipo === 'foto') continue;
                   if (typeof sub.cuando === 'function' && !sub.cuando(d, it)) continue;
                   const sv = sub.tipo === 'calculado' ? motor.valorDe(sub, d, it) : it[sub.k];
                   if (!has(sv)) continue;
                   const texto = Array.isArray(sv) ? sv.join(', ') : String(sv);
                   s.kv(sub.label, texto, (sub.tipo === 'numero' ? sub.unidad || '' : '') + motor.marcaSemaforo(sub, d, it));
                 }
+                s.fotos((campo.campos || []).filter((sc) => sc.tipo === 'foto' && it[sc.k]).map((sc) => ({ titulo: sc.label, foto: it[sc.k] })));
               });
             } else if (campo.tipo === 'tablaDinamica') {
               const cols = campo.columnas || [];
@@ -228,6 +270,8 @@ function generarDiagnosticoPDF({ data, docStatus, signatures, visitas, validacio
             ]));
           s.kv('Observaciones', v.observaciones);
           s.kv('Cargada por', v.usuario);
+          arr(v.sitios).forEach((x) => s.fotos(Object.entries(x.fotos || {}).map(([k, foto]) => ({
+            titulo: `${x.nombre}: ${k === 'fotoSuelo' ? 'suelo de cerca' : 'panorámica'}`, foto }))));
         });
       });
     }

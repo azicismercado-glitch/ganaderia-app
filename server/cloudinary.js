@@ -42,4 +42,26 @@ async function borrar(publicId, resourceTypeHint) {
   }
 }
 
-module.exports = { cloudinary, configured, subirBuffer, borrar };
+// Fotos de los sitios de observación. El nombre del archivo viaja dentro de los
+// datos del formulario, así que antes de usarlo se controla que sea de la
+// carpeta de ESE diagnóstico.
+const carpetaSitios = (diagId) => `ganaderia-app/${diagId}/sitios`;
+const esFotoDeSitio = (diagId, filename) => typeof filename === 'string'
+  && filename.startsWith(carpetaSitios(diagId) + '/') && /^[\w/-]+$/.test(filename);
+// La carpeta va dentro del nombre y no aparte: según cómo esté configurada la
+// cuenta, Cloudinary puede no devolver la carpeta como parte del nombre.
+const nombreFotoSitio = (diagId) => `${carpetaSitios(diagId)}/sitio-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+// Baja una versión liviana en JPG para el PDF. null si no se pudo: un PDF sin
+// una foto es mejor que ningún PDF.
+async function bajarImagen(filename, signal) {
+  try {
+    const url = cloudinary.url(filename, { secure: true, format: 'jpg', width: 800, crop: 'limit', quality: 'auto' });
+    const r = await fetch(url, { signal });
+    if (!r.ok) return null;
+    const buf = Buffer.from(await r.arrayBuffer());
+    return buf[0] === 0xFF && buf[1] === 0xD8 ? buf : null;
+  } catch (e) { return null; }
+}
+
+module.exports = { cloudinary, configured, subirBuffer, borrar, nombreFotoSitio, esFotoDeSitio, bajarImagen };

@@ -518,11 +518,12 @@ async function enviarCambios() {
 }
 // Antes de dejar el diagnóstico. false = quedó algo sin guardar y no se sale.
 async function guardarAntesDeSalir() {
+  if (subiendo) { showToast('Esperá a que termine de subir la foto.', true); return false; }
   const ok = (await guardarYa()) && (await guardarInformeYa());
   return ok || confirm('Hay cambios que no se pudieron guardar. Si salís ahora se pierden. ¿Salir igual?');
 }
 window.addEventListener('beforeunload', (e) => {
-  if (haySinGuardar() || informePendiente !== null) { e.preventDefault(); e.returnValue = ''; }
+  if (subiendo || haySinGuardar() || informePendiente !== null) { e.preventDefault(); e.returnValue = ''; }
 });
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden' && state.currentDiag) { guardarYa(); guardarInformeYa(); }
@@ -598,7 +599,12 @@ function setIndicador(i, col, valor) {
 // Repetidores (ítems con sus propios campos, p. ej. los sitios de suelo)
 const item = (k, i) => { if (!Array.isArray(dat()[k])) dat()[k] = []; if (!dat()[k][i]) dat()[k][i] = {}; return dat()[k][i]; };
 function agregarItem(k) { if (!puedeEditar()) return; if (!Array.isArray(dat()[k])) dat()[k] = []; dat()[k].push({}); guardarYRedibujar(); }
-function quitarItem(k, i) { if (!puedeEditar()) return; dat()[k].splice(i, 1); guardarYRedibujar(); }
+function quitarItem(k, i) {
+  if (!puedeEditar()) return;
+  const fotos = MOTOR.fotosDeItems({ [k]: [dat()[k][i]] }).map((x) => x.foto);
+  dat()[k].splice(i, 1);
+  guardarYRedibujar().then((ok) => ok && borrarArchivosFoto(fotos));
+}
 function setCampoRep(k, i, sk, v) { if (!puedeEditar()) return; item(k, i)[sk] = v; programarGuardado(); }
 function setCampoYRedibujarRep(k, i, sk, v) { if (!puedeEditar()) return; item(k, i)[sk] = v; guardarYRedibujar(); }
 function setChipRep(k, i, sk, v) {
@@ -736,6 +742,42 @@ async function subirFoto(slot, input) {
     if (state.currentDiag === diag) await recargarDiag();
   } catch (e) { manejarErrorSesion(e); }
 }
+// --- fotos de los sitios (en el diagnóstico y en las visitas) ---
+let subiendo = 0;
+// Achica, sube y devuelve la foto lista para guardar en su lugar; null si falló.
+async function subirFotoSuelta(input) {
+  const f = input.files && input.files[0];
+  if (!f) return null;
+  subiendo++;
+  try {
+    showToast('Subiendo la foto…');
+    const [liviana, p] = await Promise.all([RENDER.achicarImagen(f, RENDER.LADO_FOTO), gpsActual().catch(() => null)]);
+    const fd = new FormData();
+    fd.append('foto', liviana, 'foto.jpg');
+    if (p) { fd.append('lat', p.lat); fd.append('lng', p.lng); }
+    return (await api(`/diagnosticos/${state.currentId}/sitios/foto`, { method: 'POST', body: fd })).foto;
+  } catch (e) { input.value = ''; manejarErrorSesion(e); return null; } finally { subiendo--; }
+}
+// Limpieza: si falla no pasa nada, la foto ya no está en ningún lado.
+function borrarArchivosFoto(fotos) {
+  const id = state.currentId;
+  fotos.filter((f) => f && f.filename).forEach((f) => api(`/diagnosticos/${id}/sitios/foto?filename=${encodeURIComponent(f.filename)}`, { method: 'DELETE' }).catch(() => {}));
+}
+async function subirFotoSitio(k, i, sk, input) {
+  if (!puedeEditar()) return;
+  const it = item(k, i); // el sitio, no su número: puede cambiar mientras sube
+  const foto = await subirFotoSuelta(input);
+  if (!foto) return;
+  it[sk] = foto;
+  guardarYRedibujar();
+}
+function quitarFotoSitio(k, i, sk) {
+  if (!puedeEditar()) return;
+  const foto = item(k, i)[sk];
+  item(k, i)[sk] = null;
+  guardarYRedibujar().then((ok) => ok && borrarArchivosFoto([foto]));
+}
+
 async function borrarFoto(slot) {
   try { await api(`/diagnosticos/${state.currentId}/fotos/${slot}`, { method: 'DELETE' }); await recargarDiag(); }
   catch (e) { manejarErrorSesion(e); }
@@ -746,6 +788,43 @@ async function borrarFoto(slot) {
 // aparte del servidor, nunca dentro del contenido firmado.
 const indicadoresDeclarados = (d) => (d.data.indicadores || []).filter((i) => MOTOR.has(i.actual) || MOTOR.has(i.proyectada));
 const fechaAR = (iso) => (iso ? String(iso).split('-').reverse().join('/') : '');
+
+const FOTOS_SITIO = [['fotoPanoramica', 'Panorámica'], ['fotoSuelo', 'Suelo de cerca']];
+const sitiosConNombre = (d) => (d.data.sitios || []).filter((s) => s && String(s.nombre || '').trim());
+// Al lado de la foto original, la de la visita.
+function parDeFotos(titulo, original, derecha) {
+  return `<div class="hint"><b>${esc(titulo)}</b></div><div class="foto-par">
+    <div><div class="hint">En el diagnóstico</div>${RENDER.widgetFoto(original, titulo + ' en el diagnóstico')}</div>
+    <div><div class="hint">En esta visita</div>${derecha}</div></div>`;
+}
+function fotosDeVisita(d, v) {
+  return (v.sitios || []).map((s) => FOTOS_SITIO.filter(([k]) => (s.fotos || {})[k]).map(([k, t]) => {
+    const original = (sitiosConNombre(d).find((x) => x.nombre === s.nombre) || {})[k];
+    return parDeFotos(`${s.nombre} — ${t}`, original, RENDER.widgetFoto(s.fotos[k], `${s.nombre} — ${t} en la visita`));
+  }).join('')).join('');
+}
+function fotosFormVisita(d, f) {
+  const sitios = sitiosConNombre(d);
+  if (!sitios.length) return '';
+  return `<div class="field-group"><label>Fotos de los sitios</label>
+    <div class="hint" style="margin-bottom:6px">Sacá la misma foto, desde el mismo lugar, para comparar.</div>
+    ${sitios.map((s, i) => FOTOS_SITIO.map(([k, t]) => parDeFotos(`${s.nombre} — ${t}`, s[k],
+      RENDER.widgetFoto((f.fotos[s.nombre] || {})[k], `${s.nombre} — ${t}`, ac('subirFotoVisita', { i, sk: k }), ac('quitarFotoVisita', { i, sk: k })))).join('')).join('')}</div>`;
+}
+async function subirFotoVisita(i, sk, input) {
+  const f = state.visitaForm, sitio = sitiosConNombre(dg())[i];
+  if (!f || !sitio) return;
+  const foto = await subirFotoSuelta(input);
+  if (!foto) return;
+  f.fotos[sitio.nombre] = Object.assign({}, f.fotos[sitio.nombre], { [sk]: foto });
+  render();
+}
+function quitarFotoVisita(i, sk) {
+  const f = state.visitaForm, sitio = sitiosConNombre(dg())[i];
+  if (!f || !sitio) return;
+  f.fotos[sitio.nombre] = Object.assign({}, f.fotos[sitio.nombre], { [sk]: null });
+  render();
+}
 
 function bloqueVisitas(d) {
   const habilitado = d.docStatus === 'firmado_cfi';
@@ -770,6 +849,7 @@ function bloqueVisitas(d) {
       ${v.avanceObra != null ? `<div class="hint">Avance de obra: <b>${v.avanceObra}%</b></div>` : ''}
       ${inds}
       ${v.observaciones ? `<div class="hint">${esc(v.observaciones)}</div>` : ''}
+      ${fotosDeVisita(d, v)}
       <div class="hint">Cargada por ${esc(v.usuario)}</div>
     </div>`;
   }).join('');
@@ -805,6 +885,7 @@ function formularioVisita(d) {
         <tbody>${filas}</tbody></table></div>
       <div class="hint">La comparación contra lo proyectado la calcula el servidor.</div></div>`
       : '<div class="hint">El diagnóstico no declaró indicadores de impacto, así que no hay nada que comparar.</div>'}
+    ${fotosFormVisita(d, f)}
     <div class="field-group"><label>Observaciones</label>
       <textarea${ac('setVisita', { c: 'observaciones' })}>${esc(f.observaciones)}</textarea></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -816,7 +897,7 @@ function formularioVisita(d) {
 
 const hoyISO = () => new Date().toISOString().slice(0, 10);
 function nuevaVisita() {
-  state.visitaForm = { id: null, fecha: hoyISO(), avanceObra: '', observaciones: '', valores: {} };
+  state.visitaForm = { id: null, fecha: hoyISO(), avanceObra: '', observaciones: '', valores: {}, fotos: {} };
   render();
 }
 function editarVisita(id) {
@@ -826,7 +907,8 @@ function editarVisita(id) {
   (v.indicadores || []).forEach((i) => { valores[i.indicador] = i.valor; });
   state.visitaForm = {
     id: v.id, fecha: v.fecha, avanceObra: v.avanceObra == null ? '' : String(v.avanceObra),
-    observaciones: v.observaciones || '', valores
+    observaciones: v.observaciones || '', valores,
+    fotos: Object.fromEntries((v.sitios || []).map((s) => [s.nombre, Object.assign({}, s.fotos)]))
   };
   render();
 }
@@ -840,9 +922,11 @@ function setVisitaValor(indicador, valor) {
 async function guardarVisita() {
   const f = state.visitaForm;
   if (!f) return;
+  if (subiendo) { showToast('Esperá a que termine de subir la foto.', true); return; }
   const cuerpo = {
     fecha: f.fecha, avanceObra: f.avanceObra, observaciones: f.observaciones,
-    indicadores: Object.keys(f.valores || {}).map((k) => ({ indicador: k, valor: f.valores[k] }))
+    indicadores: Object.keys(f.valores || {}).map((k) => ({ indicador: k, valor: f.valores[k] })),
+    sitios: Object.entries(f.fotos).filter(([, x]) => Object.values(x).some(Boolean)).map(([nombre, fotos]) => ({ nombre, fotos }))
   };
   try {
     const ruta = `/diagnosticos/${state.currentId}/seguimiento` + (f.id ? '/' + f.id : '');
@@ -1030,6 +1114,7 @@ async function confirmarFirma() {
   const r = state.reauth;
   if (!r) return;
   const password = document.getElementById('reauthPass').value;
+  if (subiendo) { showToast('Esperá a que termine de subir la foto.', true); return; }
   // Se firma lo que está en pantalla: lo pendiente tiene que llegar antes.
   if (!(await guardarYa()) || !(await guardarInformeYa())) return;
   let geo = 'Sin geolocalización';
@@ -1110,6 +1195,8 @@ const ACCIONES = {
     borrarContorno: (p) => borrarContorno(p.k),
     bajarKml: (p) => bajarKml(p.k),
     borrarFoto: (p) => borrarFoto(num(p.i)),
+    quitarFotoSitio: (p) => quitarFotoSitio(p.k, num(p.i), p.sk),
+    quitarFotoVisita: (p) => quitarFotoVisita(num(p.i), p.sk),
     limpiarCanvas: (p) => limpiarCanvas(p.rol),
     pedirFirma: (p) => pedirFirma(p.rol, p.accion),
     nuevaVisita, cancelarVisita, guardarVisita,
@@ -1150,6 +1237,8 @@ const ACCIONES = {
     setVisita: (p, el) => setVisita(p.c, el.value),
     subirArchivo: (p, el) => subirArchivo(p.ruta, el),
     subirFoto: (p, el) => subirFoto(num(p.i), el),
+    subirFotoSitio: (p, el) => subirFotoSitio(p.k, num(p.i), p.sk, el),
+    subirFotoVisita: (p, el) => subirFotoVisita(num(p.i), p.sk, el),
     importarOffline: (p, el) => importarOffline(el)
   },
   enter: { entrar, cambiarClave, confirmarFirma }

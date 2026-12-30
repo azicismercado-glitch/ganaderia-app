@@ -210,6 +210,7 @@ function renderCampo(c, d, ctx) {
     case 'tablaFija': return envolver(tablaFija(c, d));
     case 'tablaDinamica': return envolver(tablaDinamica(c, d));
     case 'repetidor': return repetidor(c, d);
+    case 'foto': return envolver(widgetFoto(v, c.label, puedeEditar() && ac('subirFotoSitio', base), puedeEditar() && ac('quitarFotoSitio', base)));
     case 'contorno': return envolver(widgetContorno(c, d));
     case 'archivo': return envolver(widgetArchivo(c, d));
     case 'nota': return `<div class="hint" style="margin:6px 0">${esc(c.label)}</div>`;
@@ -341,6 +342,18 @@ function repetidor(c, d) {
   </div>`;
 }
 
+// Una foto suelta: la imagen con su botón de quitar, o el lugar para cargarla.
+// "subir" y "quitar" son los atributos de acción; vacíos = solo lectura.
+function widgetFoto(foto, nombre, subir, quitar) {
+  if (foto && foto.url) {
+    const img = `<img src="${esc(foto.url)}" alt="${esc(nombre)}" loading="lazy">`;
+    return `<div class="foto-sitio llena">${/^https:/.test(foto.url) ? `<a href="${esc(foto.url)}" target="_blank" rel="noopener">${img}</a>` : img}
+      ${quitar ? `<button type="button" class="photo-remove" title="Quitar" aria-label="Quitar ${esc(nombre)}"${quitar}>×</button>` : ''}</div>`;
+  }
+  if (!subir) return '<div class="foto-sitio"><span class="hint">Sin foto</span></div>';
+  return `<label class="foto-sitio"><span>Sacar o elegir foto</span><input type="file" accept="image/*" aria-label="${esc(nombre)}"${subir}></label>`;
+}
+
 function widgetArchivo(c, d) {
   const a = d[c.k];
   if (a && a.url) {
@@ -470,7 +483,7 @@ function areaHa(pts) {
 
 module.exports = {
   escH, esc, ac, despachador, setEditable, puedeEditar, rutaDe, campoDeRuta,
-  aDataUrl, dataUrlABlob, achicarImagen, LADO_FOTO, LADO_DOCUMENTO,
+  widgetFoto, aDataUrl, dataUrlABlob, achicarImagen, LADO_FOTO, LADO_DOCUMENTO,
   renderCampo, chip, tablaFija, tablaDinamica, repetidor, grillaIndicadores, widgetArchivo, widgetContorno,
   agruparEnFilas, panelAvisos, areaHa, refrescarDerivados
 };

@@ -182,6 +182,20 @@ function congelar(d, calculos) {
   }));
   return d;
 }
+// Las fotos que vive cada ítem de un repetidor (hoy, los sitios de observación):
+// [{ campo, i, item, sub, foto }]. Lo usan el PDF, la importación y la app.
+function fotosDeItems(d) {
+  const lista = [];
+  recorrerCampos(d, (campo) => {
+    if (campo.tipo !== 'repetidor') return;
+    const subs = (campo.campos || []).filter((sc) => sc.tipo === 'foto');
+    (Array.isArray(d[campo.k]) ? d[campo.k] : []).forEach((item, i) => subs.forEach((sub) => {
+      if (item && item[sub.k]) lista.push({ campo, i, item, sub, foto: item[sub.k] });
+    }));
+  }, { soloVisibles: false });
+  return lista;
+}
+
 // Un calculado por su clave (para los textos que no recorren la definición).
 function valorCalculado(d, k) {
   let v = '';
@@ -315,6 +329,6 @@ function textoDe(campo, d) {
 
 module.exports = {
   has, etiquetaFila, visible, solapasVisibles, recorrerCampos,
-  emptyData, normalizar, valorInicial, valorDe, calcular, congelar, valorCalculado, semaforoDe, marcaSemaforo, semaforos, campoCompleto,
+  emptyData, normalizar, valorInicial, valorDe, calcular, congelar, valorCalculado, semaforoDe, marcaSemaforo, semaforos, fotosDeItems, campoCompleto,
   validar, missingForSign, completeness, textoDe
 };

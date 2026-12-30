@@ -197,6 +197,22 @@ async function subirFoto(slot, input) {
     if (p) { foto.lat = p.lat; foto.lng = p.lng; guardar(); }
   } catch (e) { aviso(e.message, true); }
 }
+async function subirFotoSitio(k, i, sk, input) {
+  const f = input.files && input.files[0];
+  if (!f) return;
+  const it = item(k, i);
+  try {
+    aviso('Guardando la foto…');
+    const liviana = await RENDER.achicarImagen(f, RENDER.LADO_FOTO);
+    const dataUrl = await RENDER.aDataUrl(liviana);
+    const foto = { dataUrl, url: dataUrl, mimetype: liviana.type, lat: null, lng: null, fecha: new Date().toISOString() };
+    it[sk] = foto;
+    guardarYRedibujar();
+    const p = await gpsActual().catch(() => null);
+    if (p) { foto.lat = p.lat; foto.lng = p.lng; guardar(); }
+  } catch (e) { aviso(e.message, true); }
+}
+function quitarFotoSitio(k, i, sk) { item(k, i)[sk] = null; guardarYRedibujar(); }
 function borrarFoto(slot) { state.fotos = state.fotos.filter((x) => x.slotIndex !== slot); guardarYRedibujar(); }
 
 // --- exportar / retomar ---
@@ -226,6 +242,7 @@ function abrirArchivo(input) {
       Object.values(state.data).forEach((v) => {
         [v, v && v.archivo].forEach((a) => { if (a && a.dataUrl) a.url = a.dataUrl; });
       });
+      MOTOR.fotosDeItems(state.data).forEach((x) => { if (x.foto.dataUrl) x.foto.url = x.foto.dataUrl; });
       state.fotos = j.fotos || [];
       guardarYRedibujar();
       aviso('Diagnóstico abierto. Podés seguir cargándolo.');
@@ -330,6 +347,7 @@ RENDER.despachador(document, {
     deshacerPunto: (p) => deshacerPunto(p.k),
     borrarContorno: (p) => borrarContorno(p.k),
     bajarKml: (p) => bajarKml(p.k),
+    quitarFotoSitio: (p) => quitarFotoSitio(p.k, num(p.i), p.sk),
     borrarFoto: (p) => borrarFoto(num(p.i))
   },
   // Mientras se tipea se guarda y se refrescan totales y calculados en el
@@ -356,6 +374,7 @@ RENDER.despachador(document, {
     setIndicador: (p, el) => setIndicador(num(p.i), p.c, el.value),
     subirArchivo: (p, el) => subirArchivo(p.ruta, el),
     subirFoto: (p, el) => subirFoto(num(p.i), el),
+    subirFotoSitio: (p, el) => subirFotoSitio(p.k, num(p.i), p.sk, el),
     abrirArchivo: (p, el) => abrirArchivo(el)
   }
 });

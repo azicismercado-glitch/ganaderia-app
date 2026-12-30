@@ -32,6 +32,7 @@ form/definicion.js  ──┬──>  la pantalla de la app      (public/app.js)
 |---|---|
 | `form/definicion.js` | Las solapas y los campos. Lo que se toca para cambiar el formulario. |
 | `server/routes/panel.js` | Panel de CFI y de solo lectura (pantalla de inicio de esos roles) y su Excel. |
+| `server/routes/fotos.js` | Fotos del establecimiento y foto panorámica y del suelo de cada sitio (también las de cada visita). |
 | `form/parametros.js` | Tablas y umbrales técnicos (EV, carga por ecorregión, calidad de agua, nomenclador, MBGI, semáforo por provincia). Todo lo que define el área técnica. |
 | `form/motor.js` | Lee la definición: datos vacíos, visibilidad, validación, avance. |
 | `form/render.js` | Dibuja los campos y despacha los eventos. Lo comparten la app y el formulario sin conexión. |
@@ -194,8 +195,6 @@ eso lo hace Sistemas y Tecnología.
 
 ## Lo que todavía falta
 
-- Una foto por sitio de observación (panorámica y cercana a 45°, como pide el
-  protocolo EOV). Por ahora las fotos van todas juntas en la solapa Fotos.
 - Planilla Excel de carga.
 - Panel del CFI y rutas de administración.
 

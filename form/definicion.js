@@ -371,6 +371,10 @@ const SOLAPAS = [
               { k: 'nombre', label: 'Nombre del sitio', tipo: 'texto', firma: true },
               { k: 'ambiente', label: 'Ambiente', tipo: 'texto', fila: 2 },
               { k: 'coordenadas', label: 'Coordenadas', tipo: 'coordenadas' },
+              { k: 'fotoPanoramica', label: 'Foto panorámica', tipo: 'foto', fila: 2,
+                hint: 'Desde un punto fácil de volver a encontrar. En cada visita, sacala parado en el mismo lugar y mirando para el mismo lado.' },
+              { k: 'fotoSuelo', label: 'Foto del suelo de cerca', tipo: 'foto', fila: 2,
+                hint: 'Con la cámara inclinada a 45°, para que se vean la cobertura y el mantillo.' },
 
               { k: 'sueloDesnudo', label: 'Suelo desnudo', tipo: 'lista', firma: true, cuando: (d) => !esRegenerativo(d),
                 opciones: ['< 10 %', '10-30 %', '30-60 %', '> 60 %'] },
@@ -426,9 +430,7 @@ const SOLAPAS = [
                 cuando: (d, it) => esRegenerativo(d) && it && it.esLargoPlazo === 'Sí' },
 
               { k: 'obsSitio', label: 'Observaciones del sitio', tipo: 'textoLargo' }
-            ] },
-          { k: 'notaFotosSitio', tipo: 'nota',
-            label: 'Las fotos panorámica y cercana a 45° de cada sitio se cargan por ahora en la solapa Fotos. Pendiente: una foto por sitio.' }
+            ] }
         ]
       },
       {

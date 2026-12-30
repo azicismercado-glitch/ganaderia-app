@@ -13,7 +13,7 @@ const express = require('express');
 const path = require('path');
 const db = require('../db');
 const { requireAuth, requireRole } = require('../auth');
-const { subirBuffer, configured } = require('../cloudinary');
+const { subirBuffer, configured, nombreFotoSitio } = require('../cloudinary');
 const motor = require('../../form/motor');
 const { DOCUMENTOS } = require('./documentos');
 
@@ -47,6 +47,7 @@ router.post('/import', requireAuth, requireRole('tecnico'), express.json({ limit
 
     const avisos = [];
     const hayArchivos = (Array.isArray(payload.fotos) && payload.fotos.length)
+      || motor.fotosDeItems(data).some((x) => x.foto.dataUrl)
       || DOCUMENTOS.some((doc) => { const a = leerAnidado(data, doc); return a && a.dataUrl; });
     if (hayArchivos && !configured()) {
       avisos.push('El almacenamiento de archivos no está configurado (falta CLOUDINARY_URL), así que las fotos y los adjuntos no se pudieron subir. El resto de los datos sí se importó.');
@@ -63,6 +64,10 @@ router.post('/import', requireAuth, requireRole('tecnico'), express.json({ limit
         Object.assign(limpia, escribirAnidado(limpia, doc, null));
       }
     }
+
+    // Lo mismo con las fotos de cada sitio.
+    const deSitios = motor.fotosDeItems(limpia);
+    for (const x of deSitios) x.item[x.sub.k] = null;
 
     const { rows } = await db.query(
       `INSERT INTO diagnosticos (data, doc_status, created_by) VALUES ($1,'borrador',$2) RETURNING *`,
@@ -128,6 +133,28 @@ router.post('/import', requireAuth, requireRole('tecnico'), express.json({ limit
         avisos.push(`No se pudo subir el adjunto "${archivo.originalName || doc.campo}": ${e.message}`);
       }
     }
+
+    // ---- fotos de los sitios ---- (de a cuatro, que pueden ser muchas)
+    const pendientes = deSitios.filter((x) => x.foto.dataUrl);
+    const subirSitio = async ({ campo, i, item, sub, foto }) => {
+      const partes = partirDataUrl(foto.dataUrl);
+      if (!partes || !configured()) return;
+      try {
+        const mimetype = foto.mimetype || partes.mimetype || 'image/jpeg';
+        const subida = await subirBuffer(partes.buffer, { publicId: nombreFotoSitio(diag.id), mimetype });
+        await db.query(
+          'UPDATE diagnosticos SET data = jsonb_set(data, $2::text[], $3::jsonb), updated_at = now() WHERE id = $1',
+          [diag.id, [campo.k, String(i), sub.k], JSON.stringify({
+            filename: subida.public_id, url: subida.secure_url, mimetype,
+            lat: foto.lat ?? null, lng: foto.lng ?? null, fecha: foto.fecha || null
+          })]
+        );
+        fotosOk++;
+      } catch (e) {
+        avisos.push(`No se pudo subir la ${sub.label.toLowerCase()} de "${item.nombre || 'sitio ' + (i + 1)}": ${e.message}`);
+      }
+    };
+    while (pendientes.length) await Promise.all(pendientes.splice(0, 4).map(subirSitio));
 
     const { rows: final } = await db.query('SELECT * FROM diagnosticos WHERE id = $1', [diag.id]);
     res.status(201).json({

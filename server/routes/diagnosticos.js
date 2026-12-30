@@ -161,7 +161,7 @@ router.get('/:id/pdf', async (req, res, next) => {
       loadSignatures(diag.id, ['tecnico', 'provincia', 'cfi']), listarVisitas(diag.id), fotosCount(diag.id)
     ]);
     const { data, validacion } = await datosParaMostrar(diag, nFotos);
-    const pdf = await generarDiagnosticoPDF({ data, docStatus: diag.doc_status, signatures: sigs, visitas, validacion });
+    const pdf = await generarDiagnosticoPDF({ id: diag.id, data, docStatus: diag.doc_status, signatures: sigs, visitas, validacion });
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="diagnostico-ganaderia-${diag.id}.pdf"`);
     res.send(pdf);
@@ -317,7 +317,7 @@ router.post('/:id/firmar', limiteFirma, async (req, res, next) => {
     const roles = { tecnico: ['tecnico'], provincia: ['tecnico', 'provincia'], cfi: ['tecnico', 'provincia', 'cfi'] }[req.user.role];
     const sigs = await loadSignatures(diag.id, roles);
     const { data: firmado, validacion } = await datosParaMostrar(diag, nFotos);
-    const pdf = await generarDiagnosticoPDF({ data: firmado, docStatus: siguiente, signatures: sigs, validacion });
+    const pdf = await generarDiagnosticoPDF({ id: diag.id, data: firmado, docStatus: siguiente, signatures: sigs, validacion });
     const nombrePdf = { tecnico: 'firmado-tecnico', provincia: 'firmado-provincia', cfi: 'firmado-final' }[req.user.role];
     const adjuntos = [{ filename: `diagnostico-ganaderia-${diag.id}-${nombrePdf}.pdf`, content: pdf }];
 
