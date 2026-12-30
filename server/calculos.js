@@ -29,11 +29,14 @@ async function guardarCalculos(diagId, data, nFotos) {
 async function datosParaMostrar(diag, nFotos) {
   await ensureSchema();
   const { rows } = await db.query(`SELECT calculos FROM signatures WHERE diagnostico_id = $1 AND role = 'tecnico'`, [diag.id]);
-  const calculos = (diag.doc_status !== 'borrador' && rows[0] && rows[0].calculos) || null;
+  return armarDatos(diag, rows[0] && rows[0].calculos, nFotos);
+}
+function armarDatos(diag, calculosFirma, nFotos) {
+  const calculos = (diag.doc_status !== 'borrador' && calculosFirma) || null;
   const data = motor.congelar(motor.normalizar(diag.data), calculos);
   const validacion = motor.validar(data, nFotos);
   if (calculos) validacion.avisos = calculos.avisos;
   return { data, calculos, validacion };
 }
 
-module.exports = { ensureSchema, guardarCalculos, datosParaMostrar };
+module.exports = { ensureSchema, guardarCalculos, datosParaMostrar, armarDatos };

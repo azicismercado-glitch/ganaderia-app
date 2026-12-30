@@ -40,6 +40,7 @@ app.use('/api/diagnosticos', require('./routes/diagnosticos'));
 app.use('/api/diagnosticos', require('./routes/fotos'));
 app.use('/api/diagnosticos', require('./routes/documentos'));
 app.use('/api/diagnosticos', require('./routes/seguimiento').router);
+app.use('/api/panel', require('./routes/panel'));
 app.use('/api/emails', require('./routes/emails'));
 
 // no-cache: el navegador revalida en cada carga, así los cambios se ven en el

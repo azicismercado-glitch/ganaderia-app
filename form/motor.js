@@ -146,11 +146,11 @@ function marcaSemaforo(campo, d, item) {
   const s = semaforoDe(campo, d, item);
   return s ? ` — ${s.color} (umbral de ${s.provincia})` : '';
 }
-// Un aviso por cada dato en amarillo o rojo. Los sitios se agrupan por color.
-function avisosSemaforo(d) {
-  const avisos = [];
-  const agregar = (campo, s, valor) => avisos.push({
-    texto: `${campo.label}: ${valor}. Está en ${s.color} según los umbrales de ${s.provincia} (${s.detalle}).`, destacar: false });
+// Los datos en amarillo o rojo: [{ label, valor, color, provincia, detalle }].
+// Los sitios se agrupan por color.
+function semaforos(d) {
+  const lista = [];
+  const agregar = (campo, s, valor) => lista.push({ label: campo.label, valor, color: s.color, provincia: s.provincia, detalle: s.detalle });
   recorrerCampos(d, (campo) => {
     const s = semaforoDe(campo, d);
     if (s && s.color !== 'verde') {
@@ -170,8 +170,10 @@ function avisosSemaforo(d) {
       Object.values(porColor).forEach((g) => agregar(sub, g.s, g.sitios.join(', ')));
     }
   });
-  return avisos;
+  return lista;
 }
+const avisosSemaforo = (d) => semaforos(d).map((s) => ({
+  texto: `${s.label}: ${s.valor}. Está en ${s.color} según los umbrales de ${s.provincia} (${s.detalle}).`, destacar: false }));
 function congelar(d, calculos) {
   if (!calculos) { congelados.delete(d); return d; }
   congelados.set(d, calculos.valores || {});
@@ -313,6 +315,6 @@ function textoDe(campo, d) {
 
 module.exports = {
   has, etiquetaFila, visible, solapasVisibles, recorrerCampos,
-  emptyData, normalizar, valorInicial, valorDe, calcular, congelar, valorCalculado, semaforoDe, marcaSemaforo, campoCompleto,
+  emptyData, normalizar, valorInicial, valorDe, calcular, congelar, valorCalculado, semaforoDe, marcaSemaforo, semaforos, campoCompleto,
   validar, missingForSign, completeness, textoDe
 };

@@ -21,7 +21,7 @@ const SIG_LABELS = { tecnico: 'Técnico de campo', provincia: 'Responsable provi
 let state = {
   token: localStorage.getItem('token') || null,
   user: JSON.parse(localStorage.getItem('user') || 'null'),
-  view: 'home', diags: [], currentId: null, currentDiag: null,
+  view: 'home', diags: [], panel: [], filtros: { provincia: '', etapa: '', marca: '', q: '' }, currentId: null, currentDiag: null,
   activeTab: 'estab', loginError: '', cambioClaveError: '',
   reauth: null, visitaForm: null, toastTimer: null
 };
@@ -61,6 +61,7 @@ function guardarSesion(token, user) {
 }
 function cerrarSesion() {
   state.token = null; state.user = null; state.view = 'home';
+  state.panel = []; state.diags = []; state.filtros = { provincia: '', etapa: '', marca: '', q: '' };
   state.currentDiag = null; state.currentId = null;
   darPorGuardado(); informePendiente = null;
   localStorage.removeItem('token'); localStorage.removeItem('user');
@@ -112,7 +113,14 @@ async function render() {
   document.getElementById('userBadge').innerHTML = badgeUsuario();
 
   const root = document.getElementById('viewRoot');
-  if (state.view === 'home') {
+  const conPanel = state.view === 'home' && vePanel();
+  app.classList.toggle('ancho', conPanel);
+  if (conPanel) {
+    try { state.panel = await api('/panel'); } catch (e) { if (manejarErrorSesion(e)) return; }
+    if (state.view !== 'home' || !state.user) return;
+    root.innerHTML = pantallaPanel();
+    pintarPanel();
+  } else if (state.view === 'home') {
     try { state.diags = await api('/diagnosticos'); } catch (e) { if (manejarErrorSesion(e)) return; }
     if (state.view !== 'home') return; // se abrió un diagnóstico mientras cargaba la lista
     root.innerHTML = pantallaHome();
@@ -210,6 +218,103 @@ function pantallaHome() {
     </div>` : ''}
   </div>`;
 }
+// -------------------------------------------------------------- panel ------
+// Pantalla de inicio de CFI y de solo lectura: todos los diagnósticos, con
+// filtros. Los filtros se aplican acá, sobre lo que ya se trajo.
+const vePanel = () => !!state.user && ['cfi', 'lector'].includes(state.user.role);
+const ETAPAS = { borrador: 'Borrador', firmado_tecnico: 'Firmado por técnico', firmado_provincia: 'Firmado por provincia', firmado_cfi: 'Validado por CFI' };
+const nombreEtapa = (e) => (e === 'firmado_provincia' && state.user.role === 'cfi' ? 'Esperan tu firma' : ETAPAS[e]);
+const entero = (v) => (v === null || v === undefined ? '—' : Math.round(v).toLocaleString('es-AR'));
+const pesos = (v) => (v === null || v === undefined ? '—' : '$ ' + entero(v));
+const sinTildes = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+function filasPanel(sinEtapa) {
+  const f = state.filtros, q = sinTildes(f.q).trim();
+  return state.panel.filter((d) => (!f.provincia || (d.provincia || 'Sin provincia') === f.provincia)
+    && (sinEtapa || !f.etapa || d.etapa === f.etapa)
+    && (!f.marca || (f.marca === 'rojos' ? (d.rojos || []).length : f.marca === 'alertas' ? d.alertas.length : d.devuelto))
+    && (!q || sinTildes([d.establecimiento, d.productor, d.deptoLocalidad, d.cuit].join(' ')).includes(q)));
+}
+function pantallaPanel() {
+  const f = state.filtros;
+  const provincias = [...new Set(state.panel.map((d) => d.provincia || 'Sin provincia'))].sort((a, b) => a.localeCompare(b, 'es'));
+  if (f.provincia && !provincias.includes(f.provincia)) f.provincia = '';
+  const opcion = (v, t, actual) => `<option value="${esc(v)}" ${v === actual ? 'selected' : ''}>${esc(t)}</option>`;
+  return `<div class="content panel">
+    <h2>Panel del programa</h2>
+    <div class="panel-filtros">
+      <select aria-label="Provincia"${ac('filtrarPanel', { k: 'provincia' })}>${opcion('', 'Todas las provincias', f.provincia)}${provincias.map((p) => opcion(p, p, f.provincia)).join('')}</select>
+      <select aria-label="Etapa" id="panelEtapa"${ac('filtrarPanel', { k: 'etapa' })}>${opcion('', 'Todas las etapas', f.etapa)}${STAGES.map((e) => opcion(e, nombreEtapa(e), f.etapa)).join('')}</select>
+      <select aria-label="Situación"${ac('filtrarPanel', { k: 'marca' })}>${opcion('', 'Cualquier situación', f.marca)}${opcion('rojos', 'Con datos en rojo', f.marca)}${opcion('alertas', 'Con alertas', f.marca)}${opcion('devuelto', 'Devueltos', f.marca)}</select>
+      <input type="search" aria-label="Buscar" placeholder="Buscar establecimiento, productor o CUIT" value="${esc(f.q)}"${ac('filtrarPanel', { k: 'q' })}>
+      <button class="btn-new"${ac('bajarExcel')}><i class="ti ti-download"></i> Bajar a Excel</button>
+    </div>
+    <div id="panelCuerpo"></div>
+  </div>`;
+}
+function filtrarPanel(k, v) { state.filtros[k] = v; pintarPanel(); }
+function filtrarEtapa(e) {
+  state.filtros.etapa = state.filtros.etapa === e ? '' : e;
+  document.getElementById('panelEtapa').value = state.filtros.etapa;
+  pintarPanel();
+}
+function pintarPanel() {
+  const cuerpo = document.getElementById('panelCuerpo');
+  if (!cuerpo) return;
+  const f = state.filtros, base = filasPanel(true), filas = filasPanel();
+  const suma = (g, k) => g.reduce((s, d) => s + (d[k] || 0), 0);
+  // Sin ningún monto cargado va una raya, no "$ 0".
+  const pedido = (g) => pesos(g.some((d) => d.pedido !== null) ? suma(g, 'pedido') : null);
+  const sinPct = filas.filter((d) => d.pedido === null && d.inversion !== null).length;
+  const cuenta = (g, e) => g.filter((d) => d.etapa === e).length;
+
+  const etapas = STAGES.map((e) => `<button class="panel-dato ${f.etapa === e ? 'activo' : ''}" aria-pressed="${f.etapa === e}"${ac('filtrarEtapa', { e })}>
+    <span>${esc(nombreEtapa(e))}</span><b>${entero(cuenta(base, e))}</b></button>`).join('');
+
+  const provincias = [...new Set(filas.map((d) => d.provincia || 'Sin provincia'))].sort((a, b) => a.localeCompare(b, 'es'));
+  const porProvincia = provincias.length < 2 ? '' : `<div class="panel-titulo">Por provincia</div>
+    <div class="table-scroll"><table class="panel-tabla"><thead><tr><th>Provincia</th>${STAGES.map((e) => `<th class="n">${esc(nombreEtapa(e))}</th>`).join('')}<th class="n">Total</th><th class="n">Superficie (ha)</th><th class="n">Monto pedido</th></tr></thead><tbody>
+    ${provincias.map((p) => {
+      const g = filas.filter((d) => (d.provincia || 'Sin provincia') === p);
+      return `<tr><td>${esc(p)}</td>${STAGES.map((e) => `<td class="n">${cuenta(g, e) || '—'}</td>`).join('')}<td class="n"><b>${g.length}</b></td><td class="n">${entero(suma(g, 'superficieTotal'))}</td><td class="n">${pedido(g)}</td></tr>`;
+    }).join('')}</tbody></table></div>`;
+
+  const marca = (lista, clase, vacio) => (lista === null ? '<span class="hint">Sin umbrales</span>'
+    : !lista.length ? vacio : `<span class="badge-pill ${clase}">${lista.length}</span> <span class="hint">${lista.map(esc).join(' · ')}</span>`);
+  const tabla = filas.map((d) => `<tr class="panel-fila"${ac('abrirDiag', { id: d.id })}>
+    <td><button class="panel-nombre"${ac('abrirDiag', { id: d.id })}>${esc(d.establecimiento || 'Sin nombre')}</button>
+      <div class="hint">${esc([d.productor, d.deptoLocalidad].filter(Boolean).join(' · ') || 's/d')}</div></td>
+    <td>${esc(d.provincia || '—')}</td>
+    <td>${esc(ETAPAS[d.etapa])}<div class="hint">${d.devuelto ? '<b>Devuelto</b>' : d.completo + ' % completo'}</div></td>
+    <td class="n">${entero(d.superficieTotal)}</td><td class="n">${entero(d.vacas)}</td>
+    <td class="n">${d.carga === null ? '—' : d.carga.toLocaleString('es-AR', { minimumFractionDigits: 2 })}</td>
+    <td class="n">${pesos(d.pedido)}${d.pedido === null && d.inversion !== null ? `<div class="hint">Inversión: ${pesos(d.inversion)}</div>` : ''}</td>
+    <td class="ancha">${marca(d.rojos, 'danger', '—')}</td><td class="ancha">${marca(d.alertas, 'warn', '—')}</td>
+  </tr>`).join('');
+
+  cuerpo.innerHTML = `<div class="panel-datos">${etapas}</div>
+    <div class="panel-resumen"><b>${entero(filas.length)}</b> ${filas.length === 1 ? 'diagnóstico' : 'diagnósticos'} · <b>${entero(suma(filas, 'superficieTotal'))}</b> ha · <b>${entero(suma(filas, 'vacas'))}</b> vacas · <b>${pedido(filas)}</b> pedidos${sinPct ? ` <span class="hint">(sin contar ${sinPct} con inversión cargada pero sin el % de financiamiento)</span>` : ''}</div>
+    ${porProvincia}
+    <div class="panel-titulo">Diagnósticos</div>
+    ${filas.length ? `<div class="table-scroll"><table class="panel-tabla"><thead><tr><th>Establecimiento</th><th>Provincia</th><th>Etapa</th><th class="n">Superficie (ha)</th><th class="n">Vacas</th><th class="n">Carga (EV/ha)</th><th class="n">Monto pedido</th><th>En rojo</th><th>Alertas</th></tr></thead><tbody>${tabla}</tbody></table></div>`
+    : `<div class="empty-state">${state.panel.length ? 'Ningún diagnóstico coincide con los filtros.' : 'Todavía no hay diagnósticos cargados.'}</div>`}`;
+}
+async function bajarExcel() {
+  const ids = filasPanel().map((d) => d.id);
+  if (!ids.length) { showToast('No hay diagnósticos para exportar.', true); return; }
+  try {
+    const res = await fetch('/api/panel/excel', { method: 'POST', body: JSON.stringify({ ids }),
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + state.token } });
+    if (res.status === 401) return cerrarSesion();
+    if (!res.ok) throw new Error('No se pudo generar el Excel.');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(await res.blob());
+    a.download = `panel-ganaderia-${new Date().toISOString().slice(0, 10)}.xlsx`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  } catch (e) { showToast(e.message, true); }
+}
+
 async function crearDiag() {
   try {
     const d = await api('/diagnosticos', { method: 'POST' });
@@ -987,6 +1092,7 @@ const ACCIONES = {
     entrar, cambiarClave, cerrarSesion, salir, crearDiag, irAHome, cancelarReauth, confirmarFirma, generarInforme,
     abrirDiag: (p) => abrirDiag(num(p.id)),
     irSolapa: (p) => irSolapa(p.tab),
+    bajarExcel, filtrarEtapa: (p) => filtrarEtapa(p.e),
     bajarPDF: (p) => bajarPDF(num(p.id)),
     setChip: (p) => setChip(p.k, p.v),
     alternar: (p) => alternar(p.k, p.v),
@@ -1013,6 +1119,7 @@ const ACCIONES = {
   // Mientras se tipea se guarda y se refrescan totales y calculados en el
   // lugar. Es barato: no rehace el HTML, solo reescribe unos pocos nodos.
   input: {
+    filtrarPanel: (p, el) => filtrarPanel(p.k, el.value),
     setCampo: (p, el) => { setCampo(p.k, el.value); refrescar(); },
     setCampoRep: (p, el) => { setCampoRep(p.k, num(p.i), p.sk, el.value); refrescar(); },
     setTablaFija: (p, el) => { setTablaFija(p.k, p.f, p.c, el.value, p.una === '1'); refrescar(); },

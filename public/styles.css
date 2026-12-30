@@ -295,3 +295,25 @@ details.informe-final pre{white-space:pre-wrap; font-family:var(--serif); font-s
 .rep-item{border:1px solid var(--border); border-radius:10px; padding:10px 12px; margin:8px 0; background:var(--paper);}
 .rep-head{display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px; font-size:13px;}
 .rep-item .field-group{margin-bottom:8px;}
+
+/* ---------- panel ---------- */
+.app.ancho{max-width:1240px;}
+.panel h2{font-family:var(--serif); font-size:18px; margin:0 0 12px; color:var(--green-dark);}
+.panel-filtros{display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px;}
+.panel-filtros select, .panel-filtros input{padding:9px 10px; border:1px solid var(--border); border-radius:9px; font:inherit; font-size:12.5px; background:#fff; color:var(--ink);}
+.panel-filtros input{flex:1; min-width:210px;}
+.panel-datos{display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px;}
+.panel-dato{text-align:left; font:inherit; color:var(--ink); background:#fff; border:1px solid var(--border); border-radius:12px; padding:11px 13px; cursor:pointer;}
+.panel-dato span{display:block; font-size:12px;}
+.panel-dato b{font-size:26px; line-height:1.2;}
+.panel-dato.activo{border-color:var(--green); box-shadow:inset 0 0 0 1px var(--green);}
+.panel-resumen{font-size:13px; margin:14px 0 4px;}
+.panel-titulo{font-weight:700; font-size:13px; color:var(--green-dark); margin:16px 0 6px;}
+.panel-tabla th{white-space:nowrap; background:var(--green-light); color:var(--green-dark); padding:8px 10px;}
+.panel-tabla td{padding:8px 10px; border-top:1px solid var(--hair); vertical-align:top;}
+.panel-tabla .n{text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap;}
+.panel-tabla .ancha{min-width:170px;}
+.panel-tabla .hint{font-size:11px; color:#5E6475;}
+.panel-fila{cursor:pointer;}
+.panel-fila:hover{background:var(--paper);}
+.panel-nombre{font:inherit; font-weight:700; color:var(--green-dark); background:none; border:none; padding:0; text-align:left; cursor:pointer; min-width:150px;}

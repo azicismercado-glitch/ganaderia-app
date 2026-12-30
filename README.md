@@ -31,6 +31,7 @@ form/definicion.js  ──┬──>  la pantalla de la app      (public/app.js)
 | Archivo | Qué contiene |
 |---|---|
 | `form/definicion.js` | Las solapas y los campos. Lo que se toca para cambiar el formulario. |
+| `server/routes/panel.js` | Panel de CFI y de solo lectura (pantalla de inicio de esos roles) y su Excel. |
 | `form/parametros.js` | Tablas y umbrales técnicos (EV, carga por ecorregión, calidad de agua, nomenclador, MBGI, semáforo por provincia). Todo lo que define el área técnica. |
 | `form/motor.js` | Lee la definición: datos vacíos, visibilidad, validación, avance. |
 | `form/render.js` | Dibuja los campos y despacha los eventos. Lo comparten la app y el formulario sin conexión. |
