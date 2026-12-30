@@ -115,15 +115,62 @@ function valorDe(campo, d, item) {
 // que valorDe() devuelva esos y no los que darían las tablas de hoy. Quedan
 // asociados al objeto de datos sin escribirle nada adentro.
 const congelados = new WeakMap();
+const claveSem = (campo) => 'semaforo:' + campo.k;
 function calcular(d) {
   const valores = {}, items = {};
+  const sacar = (campo, destino, it) => {
+    if (campo.tipo === 'calculado') destino[campo.k] = valorDe(campo, d, it);
+    if (campo.semaforo) destino[claveSem(campo)] = semaforoDe(campo, d, it);
+    return destino;
+  };
   recorrerCampos(d, (campo) => {
-    if (campo.tipo === 'calculado') valores[campo.k] = valorDe(campo, d);
+    sacar(campo, valores);
     if (campo.tipo !== 'repetidor') return;
-    const calc = (campo.campos || []).filter((sc) => sc.tipo === 'calculado');
-    if (calc.length) items[campo.k] = (d[campo.k] || []).map((it) => Object.fromEntries(calc.map((sc) => [sc.k, valorDe(sc, d, it)])));
+    const calc = (campo.campos || []).filter((sc) => sc.tipo === 'calculado' || sc.semaforo);
+    if (calc.length) items[campo.k] = (d[campo.k] || []).map((it) => calc.reduce((o, sc) => sacar(sc, o, it), {}));
   }, { soloVisibles: false });
   return { valores, items };
+}
+
+// --- semáforo por provincia -----------------------------------------------
+// { color, provincia, detalle } o null. En un diagnóstico firmado vale el que
+// tenía al firmar (y si se firmó antes de que existieran, no tiene).
+function semaforoDe(campo, d, item) {
+  if (!campo.semaforo) return null;
+  const fijos = congelados.get(item || d);
+  if (fijos) return fijos[claveSem(campo)] || null;
+  return campo.semaforo(d, item);
+}
+// Para agregar al lado del valor en el resumen y en el PDF.
+function marcaSemaforo(campo, d, item) {
+  const s = semaforoDe(campo, d, item);
+  return s ? ` — ${s.color} (umbral de ${s.provincia})` : '';
+}
+// Un aviso por cada dato en amarillo o rojo. Los sitios se agrupan por color.
+function avisosSemaforo(d) {
+  const avisos = [];
+  const agregar = (campo, s, valor) => avisos.push({
+    texto: `${campo.label}: ${valor}. Está en ${s.color} según los umbrales de ${s.provincia} (${s.detalle}).`, destacar: false });
+  recorrerCampos(d, (campo) => {
+    const s = semaforoDe(campo, d);
+    if (s && s.color !== 'verde') {
+      const v = campo.tipo === 'multi' ? `${d[campo.k].length} meses` : textoDe(campo, d) + (campo.unidad ? ' ' + campo.unidad : '');
+      agregar(campo, s, v);
+    }
+    for (const sub of campo.tipo === 'repetidor' ? campo.campos || [] : []) {
+      if (!sub.semaforo) continue;
+      const porColor = {};
+      (d[campo.k] || []).forEach((it, i) => {
+        if (typeof sub.cuando === 'function' && !sub.cuando(d, it)) return;
+        const si = semaforoDe(sub, d, it);
+        if (!si || si.color === 'verde') return;
+        const nombre = it[campo.campoTitulo || 'nombre'] || `${campo.etiquetaItem || 'ítem'} ${i + 1}`;
+        (porColor[si.color] = porColor[si.color] || { s: si, sitios: [] }).sitios.push(`${nombre} (${valorDe(sub, d, it)})`);
+      });
+      Object.values(porColor).forEach((g) => agregar(sub, g.s, g.sitios.join(', ')));
+    }
+  });
+  return avisos;
 }
 function congelar(d, calculos) {
   if (!calculos) { congelados.delete(d); return d; }
@@ -192,7 +239,7 @@ function validar(data, fotosCount) {
     const texto = typeof regla.mensaje === 'function' ? regla.mensaje(d) : regla.mensaje;
     (regla.nivel === 'error' ? errores : avisos).push({ texto, destacar: !!regla.destacar });
   }
-  return { faltan, errores, avisos };
+  return { faltan, errores, avisos: avisos.concat(avisosSemaforo(d)) };
 }
 
 function missingForSign(data, fotosCount) {
@@ -266,6 +313,6 @@ function textoDe(campo, d) {
 
 module.exports = {
   has, etiquetaFila, visible, solapasVisibles, recorrerCampos,
-  emptyData, normalizar, valorInicial, valorDe, calcular, congelar, valorCalculado, campoCompleto,
+  emptyData, normalizar, valorInicial, valorDe, calcular, congelar, valorCalculado, semaforoDe, marcaSemaforo, campoCompleto,
   validar, missingForSign, completeness, textoDe
 };

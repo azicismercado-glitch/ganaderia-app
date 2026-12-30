@@ -32,6 +32,18 @@ const ETIQUETAS_RODEO = {
   'Novillos': 'Novillos (más de 2 años o 300 kg)',
   'Novillos en terminación': 'Novillos en terminación (más de 400 kg)'
 };
+// Clases de capacidad de uso, resumidas de la planilla de Córdoba.
+const CAPACIDAD_USO = [
+  'I — sin limitaciones o muy leves',
+  'II — algunas limitaciones, cultivable con cuidados moderados',
+  'III — limitaciones severas, cultivable con conservación especial',
+  'IV — limitaciones muy severas, cultivo solo ocasional',
+  'V — exceso de agua o piedras: pasturas y forestales',
+  'VI — limitaciones graves: pasturas adaptadas y campo natural',
+  'VII — limitaciones muy graves: casi solo pastoreo y forestación',
+  'VIII — sin uso productivo: conservación y recreación'
+];
+const TRAMITE = ['Sí, actualizado', 'Sí, sin actualizar', 'No'];
 const TIPOS_VEGETACION = [
   'Pastizal natural', 'Monte nativo con ganado', 'Monte nativo sin ganado (reserva)',
   'Pasturas implantadas', 'Verdeos', 'Agricultura', 'Improductivo'
@@ -49,6 +61,10 @@ const TEXTURAS_SUELO = [
 const n = (v) => (String(v ?? '').trim() === '' ? 0 : Number(v) || 0);
 // "Hace cría" habilita las preguntas de servicio, preñez y destete.
 const haceCria = (d) => (d.actividad || []).some((a) => a === 'Cría' || a === 'Ciclo completo');
+const esCordoba = (d) => d.provincia === 'Córdoba';
+const terminaACorral = (d) => (d.actividad || []).includes('Terminación a corral');
+const tieneTramite = (k) => (d) => /^Sí/.test(d[k] || '');
+const hayPlagas = (d) => /^Hay/.test(d.plagas || '');
 const pastoreoRotativo = (d) => ['Rotativo', 'Rotativo intensivo (PRV)', 'Pastoreo planificado / manejo holístico'].includes(d.sistemaPastoreo);
 const tieneFuenteNatural = (d) => (d.fuentesAgua || []).some((f) => ['Río o arroyo', 'Laguna'].includes(f));
 // El módulo regenerativo se activa desde la solapa Establecimiento y agrega
@@ -109,6 +125,31 @@ function pctBancoForrajero(d) {
   const banco = n(d.bancoForrajeroHa);
   return amarillo && banco ? ((banco / amarillo) * 100).toFixed(1) : '';
 }
+
+// --- semáforo por provincia ---
+// Devuelve { color, provincia, detalle } o null si la provincia no fija
+// umbral para ese dato o el dato no está cargado.
+const conSemaforo = (k, valor) => (d, item) => {
+  const u = (P.UMBRALES_PROVINCIA[d.provincia] || {})[k];
+  return u ? valor(u, d, item) : null;
+};
+const cifra = (v) => (String(v ?? '').trim() === '' ? NaN : Number(v));
+const semNumero = (k, leer) => conSemaforo(k, (u, d, item) => {
+  const v = cifra(leer(d, item));
+  if (Number.isNaN(v)) return null;
+  const alto = u.mejor === 'alto';
+  const color = (alto ? v > u.verde : v < u.verde) ? 'verde' : (alto ? v < u.rojo : v > u.rojo) ? 'rojo' : 'amarillo';
+  const mas = `más de ${alto ? u.verde : u.rojo} ${u.unidad}`, menos = `menos de ${alto ? u.rojo : u.verde} ${u.unidad}`;
+  return { color, provincia: d.provincia, detalle: alto ? `verde: ${mas}; rojo: ${menos}` : `verde: ${menos}; rojo: ${mas}` };
+});
+const DETALLE_SERVICIO = 'verde: estacionado hasta 3 meses; amarillo: de 4 a 6; rojo: continuo';
+const semServicio = conSemaforo('mesesServicio', (u, d) => (d.servicio === 'Continuo'
+  ? { color: 'rojo', provincia: d.provincia, detalle: DETALLE_SERVICIO } : null));
+const semMeses = conSemaforo('mesesServicio', (u, d) => {
+  const meses = (d.mesesServicio || []).length;
+  if (!meses || meses > u.amarilloHasta) return null;
+  return { color: meses <= u.verdeHasta ? 'verde' : 'amarillo', provincia: d.provincia, detalle: DETALLE_SERVICIO };
+});
 
 function cabezasTotales(d) {
   const filas = d.existencias || {};
@@ -198,23 +239,23 @@ const SOLAPAS = [
         titulo: 'Manejo reproductivo',
         cuando: haceCria,
         campos: [
-          { k: 'servicio', label: 'Servicio', tipo: 'lista', opciones: ['Estacionado', 'Continuo'] },
-          { k: 'mesesServicio', label: 'Meses de servicio', tipo: 'multi', opciones: MESES,
+          { k: 'servicio', label: 'Servicio', tipo: 'lista', opciones: ['Estacionado', 'Continuo'], semaforo: semServicio },
+          { k: 'mesesServicio', label: 'Meses de servicio', tipo: 'multi', opciones: MESES, semaforo: semMeses,
             cuando: (d) => d.servicio === 'Estacionado' },
           { k: 'diagnosticoPrenez', label: 'Diagnóstico de preñez', tipo: 'lista',
             opciones: ['Tacto', 'Ecografía', 'No se hace'] },
-          { k: 'pctPrenez', label: '% de preñez del último año', tipo: 'numero', unidad: '%', fila: 2,
+          { k: 'pctPrenez', label: '% de preñez del último año', tipo: 'numero', unidad: '%', fila: 2, semaforo: semNumero('pctPrenez', (d) => d.pctPrenez),
             cuando: (d) => d.diagnosticoPrenez === 'Tacto' || d.diagnosticoPrenez === 'Ecografía' },
-          { k: 'pctDestete', label: '% de destete del último año', tipo: 'numero', unidad: '%', fila: 2 },
+          { k: 'pctDestete', label: '% de destete del último año', tipo: 'numero', unidad: '%', fila: 2, semaforo: semNumero('pctDestete', (d) => d.pctDestete) },
           { k: 'tipoDestete', label: 'Tipo de destete', tipo: 'multi',
             opciones: ['Tradicional (6-8 meses)', 'Anticipado', 'Precoz'] },
-          { k: 'pesoDestete', label: 'Peso promedio al destete', tipo: 'numero', unidad: 'kg' }
+          { k: 'pesoDestete', label: 'Peso promedio al destete', tipo: 'numero', unidad: 'kg', semaforo: semNumero('pesoDestete', (d) => d.pesoDestete) }
         ]
       },
       {
         titulo: 'Resultados y comercialización',
         campos: [
-          { k: 'pctMortandad', label: '% de mortandad anual', tipo: 'numero', unidad: '%', fila: 2 },
+          { k: 'pctMortandad', label: '% de mortandad anual', tipo: 'numero', unidad: '%', fila: 2, semaforo: semNumero('pctMortandad', (d) => d.pctMortandad) },
           { k: 'produccionCarne', label: 'Producción de carne', tipo: 'numero', unidad: 'kg/ha/año', fila: 2,
             hint: 'Si no se conoce, dejalo vacío.' },
           { k: 'destinoVenta', label: 'Destino de la venta', tipo: 'multi',
@@ -371,7 +412,7 @@ const SOLAPAS = [
               { k: 'iseEstructura', label: 'Estructura', tipo: 'lista', opciones: P.opcionesISE(P.ISE_ESTRUCTURA), fila: 2, cuando: esRegenerativo },
 
               { k: 'ise1', label: 'Índice de Salud Ecológica 1', tipo: 'calculado', calc: ise1, unidad: 'puntos', fila: 2, cuando: esRegenerativo },
-              { k: 'ise2', label: 'Índice de Salud Ecológica 2', tipo: 'calculado', calc: ise2, unidad: 'puntos', fila: 2, cuando: esRegenerativo },
+              { k: 'ise2', label: 'Índice de Salud Ecológica 2', tipo: 'calculado', calc: ise2, unidad: 'puntos', fila: 2, cuando: esRegenerativo, semaforo: semNumero('ise2', ise2) },
               { k: 'iseLectura', label: 'Lectura del índice', tipo: 'calculado', calc: iseLectura, cuando: esRegenerativo,
                 hint: 'Tramos del documento de Córdoba: más de 60 campo regenerado; 30 a 60 leve a moderadamente por debajo; 0 a 30 moderadamente alejado; por debajo de 0, campo en degradación.' },
 
@@ -395,6 +436,13 @@ const SOLAPAS = [
         campos: [
           { k: 'especiesIndeseables', label: 'Especies indeseables o invasoras', tipo: 'texto' },
           { k: 'arbustizacion', label: 'Arbustización (fachinal)', tipo: 'lista', opciones: ['Sin arbustización', 'Moderada', 'Severa'] }
+        ]
+      },
+      {
+        titulo: 'Capacidad de uso del suelo',
+        campos: [
+          { k: 'capacidadUso', label: 'Clases de capacidad de uso presentes', tipo: 'multi', opciones: CAPACIDAD_USO,
+            hint: 'Se puede marcar más de una. Si no la conocés, dejalo vacío: figura en las cartas de suelos del INTA.' }
         ]
       },
       {
@@ -431,6 +479,20 @@ const SOLAPAS = [
           { k: 'supSilvopastoril', label: 'Superficie bajo uso silvopastoril', tipo: 'numero', unidad: 'ha', fila: 2 },
           { k: 'coberturaCopas', label: 'Cobertura de copas estimada', tipo: 'numero', unidad: '%', fila: 2,
             hint: 'La norma nacional no fija un mínimo de cobertura de copas: dice que el umbral "deberá definirse regionalmente". La referencia chaqueña de 30 % o 140 árboles/ha sale de la propuesta de Salta ante el CFA, no de la Resolución Conjunta 2/2022.' }
+        ]
+      },
+      {
+        titulo: 'Trámites ante la Dirección de Bosques de Córdoba',
+        cuando: esCordoba,
+        campos: [
+          { k: 'cbaAutorizacion', label: '¿Tiene autorización de la Dirección de Bosques para las actividades que hace en el monte?', tipo: 'lista', opciones: TRAMITE },
+          { k: 'cbaAutorizacionExp', label: 'N° de expediente de la autorización', tipo: 'texto', cuando: tieneTramite('cbaAutorizacion') },
+          { k: 'cbaPlanConservacion', label: '¿Presentó plan de conservación para cobrar por servicios ambientales (Ley 9814)?', tipo: 'lista', opciones: TRAMITE },
+          { k: 'cbaPlanConservacionExp', label: 'N° de expediente del plan de conservación', tipo: 'texto', cuando: tieneTramite('cbaPlanConservacion') },
+          { k: 'cbaPlanManejo', label: '¿Presentó plan de manejo de bosque nativo (Ley 9814)?', tipo: 'lista', opciones: TRAMITE },
+          { k: 'cbaPlanManejoExp', label: 'N° de expediente del plan de manejo', tipo: 'texto', cuando: tieneTramite('cbaPlanManejo') },
+          { k: 'cbaOtroAntecedente', label: '¿Tiene otro antecedente ante el Ministerio de Ambiente y Economía Circular?', tipo: 'sino' },
+          { k: 'cbaOtroAntecedenteDetalle', label: 'Área y N° de trámite o expediente', tipo: 'texto', cuando: (d) => d.cbaOtroAntecedente === 'Sí' }
         ]
       },
       {
@@ -493,6 +555,28 @@ const SOLAPAS = [
         ]
       },
       {
+        titulo: 'Gestión de cadáveres',
+        campos: [
+          { k: 'manejoCadaveres', label: '¿Qué se hace con los animales muertos en el campo?', tipo: 'lista',
+            opciones: ['Entierro con cal', 'Fosa sin tapar', 'Ningún manejo'] },
+          { k: 'res284', label: '¿Conoce la Resolución 284/21 de Córdoba sobre gestión de cadáveres en producción intensiva?', tipo: 'lista',
+            opciones: ['Sí, y la aplico', 'Sí, pero no la aplico', 'No'], cuando: (d) => esCordoba(d) && terminaACorral(d) },
+          { k: 'res284Metodo', label: 'Método que usa', tipo: 'multi', otro: true,
+            opciones: ['Enterramiento en fosa sanitaria', 'Compostaje en pilas o hileras', 'Compostaje en celdas', 'Compostaje automatizado', 'Otro'],
+            cuando: (d) => esCordoba(d) && terminaACorral(d) && d.res284 === 'Sí, y la aplico' }
+        ]
+      },
+      {
+        titulo: 'Plagas y vectores',
+        campos: [
+          { k: 'plagas', label: '¿Hay plagas, vectores o especies animales indeseables?', tipo: 'lista',
+            opciones: ['No hay', 'Hay, controladas', 'Hay, sin controlar'] },
+          { k: 'plagasTipo', label: '¿Cuáles?', tipo: 'multi', otro: true, opciones: ['Moscas', 'Garrapata', 'Roedores', 'Otra'], cuando: hayPlagas },
+          { k: 'plagasControl', label: 'Tipo de control', tipo: 'lista', opciones: ['Físico', 'Químico', 'Físico y químico'], cuando: hayPlagas,
+            hint: 'Físico: control de malezas, eliminación de criaderos y focos de alimentación, depredadores. Si no se hace ninguno, dejalo vacío.' }
+        ]
+      },
+      {
         titulo: 'Bienestar animal',
         campos: [
           { k: 'sombra', label: 'Sombra disponible', tipo: 'lista',
@@ -519,6 +603,14 @@ const SOLAPAS = [
   {
     id: 'ambiente', titulo: 'Ambiente, residuos y energía', tituloCorto: 'Ambiente', icono: 'ti-recycle',
     grupos: [
+      {
+        titulo: 'Prevención de incendios',
+        campos: [
+          { k: 'prevencionIncendios', label: '¿Qué se hace para bajar el riesgo de incendio?', tipo: 'multi',
+            opciones: ['Picadas perimetrales', 'Fajas cortafuegos', 'Picadas y caminos internos', 'Extracción de leña seca o muerta',
+              'Pastoreo planificado para reducir el material combustible', 'Ninguna'] }
+        ]
+      },
       {
         titulo: 'Residuos y agroquímicos',
         campos: [
@@ -835,6 +927,10 @@ const REGLAS = [
     cuando: (d) => d.trabajadoresRegistrados === 'Ninguno',
     mensaje: 'Se declara que ningún trabajador está registrado.',
     destacar: true },
+
+  { nivel: 'aviso',
+    cuando: (d) => (d.prevencionIncendios || []).includes('Ninguna') && d.prevencionIncendios.length > 1,
+    mensaje: 'En prevención de incendios se marcó "Ninguna" junto con otras medidas. Revisá el dato.' },
 
   { nivel: 'aviso',
     cuando: (d) => n(d.arsenico) > P.UMBRALES_AGUA.arsenico.limite,

@@ -129,13 +129,20 @@ function despachador(raiz, acciones) {
 // c    definición del campo
 // d    los datos completos del diagnóstico (para las condiciones)
 // ctx  si el campo vive dentro de un repetidor: { k, i, item }
+const htmlSemaforo = (s) => (s
+  ? `<div class="semaforo sem-${s.color}"><b>${s.color[0].toUpperCase() + s.color.slice(1)}</b> · umbral de ${esc(s.provincia)} (${esc(s.detalle)})</div>` : '');
+
 function renderCampo(c, d, ctx) {
   const dis = puedeEditar() ? '' : 'disabled';
   const req = c.firma ? ' <span class="req">*</span>' : '';
   const hint = c.hint ? `<div class="hint">${esc(c.hint)}</div>` : '';
   const unidadEnLabel = c.unidad && c.tipo === 'numero' ? ` <span class="hint" style="font-weight:400">(${esc(c.unidad)})</span>` : '';
   const label = `<label>${esc(c.label)}${req}${unidadEnLabel}</label>`;
-  const envolver = (dentro) => `<div class="field-group">${label}${dentro}${hint}</div>`;
+  // Hueco del semáforo: siempre está, aunque vacío, para poder completarlo
+  // mientras se escribe sin rehacer la pantalla.
+  const sem = c.semaforo
+    ? `<div data-sem="${esc(c.k)}"${ctx ? ` data-sem-rep="${esc(ctx.k)}" data-sem-i="${esc(ctx.i)}"` : ''}>${htmlSemaforo(MOTOR.semaforoDe(c, d, ctx && ctx.item))}</div>` : '';
+  const envolver = (dentro) => `<div class="field-group">${label}${dentro}${sem}${hint}</div>`;
 
   // Dentro de un repetidor el valor vive en el ítem y las acciones llevan
   // índice; fuera, en la raíz de los datos.
@@ -419,6 +426,12 @@ function refrescarDerivados(raiz, d) {
     const item = repK ? (d[repK] || [])[Number(el.dataset.calcI)] : null;
     const v = MOTOR.valorDe(campo, d, item);
     el.value = v ? v + (campo.unidad ? ' ' + campo.unidad : '') : '—';
+  });
+
+  raiz.querySelectorAll('[data-sem]').forEach((el) => {
+    const repK = el.dataset.semRep;
+    const campo = porClave[(repK ? repK + '/' : '') + el.dataset.sem];
+    if (campo) el.innerHTML = htmlSemaforo(MOTOR.semaforoDe(campo, d, repK ? (d[repK] || [])[Number(el.dataset.semI)] : null));
   });
 
   raiz.querySelectorAll('[data-total-fija]').forEach((el) => {

@@ -88,6 +88,10 @@ button{font-family:inherit;}
 .field-group label{display:block; font-size:12px; font-weight:700; color:var(--green-dark); margin-bottom:5px;}
 .field-group label .req{color:var(--danger); font-weight:700;}
 .field-group .hint{font-size:10.5px; color:var(--lock); font-weight:400; margin-top:3px;}
+.semaforo{font-size:11px; margin-top:4px; padding:3px 8px; border-left:4px solid; border-radius:4px; color:#1C2443;}
+.sem-verde{border-color:#2E7D32; background:#EAF5EB;}
+.sem-amarillo{border-color:#D99A00; background:#FFF6DD;}
+.sem-rojo{border-color:#B3261E; background:#FCEBEA;}
 .field-group input[type=text],.field-group input[type=number],.field-group select,.field-group textarea{
   width:100%; padding:9px 10px; border:1px solid var(--border); border-radius:8px; font-size:13px; font-family:inherit; background:#fff; color:var(--ink);
 }

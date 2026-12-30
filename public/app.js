@@ -766,7 +766,8 @@ function solapaResumen(d) {
         const t = MOTOR.textoDe(c, data);
         if (!MOTOR.has(t)) return;
         const unidad = c.unidad && (c.tipo === 'numero' || c.tipo === 'calculado') ? ' ' + esc(c.unidad) : '';
-        filas.push(`<div class="resumen-kv"><span>${esc(c.label)}</span><b>${esc(t)}${unidad}</b></div>`);
+        const marca = esc(MOTOR.marcaSemaforo(c, data));
+        filas.push(`<div class="resumen-kv"><span>${esc(c.label)}</span><b>${esc(t)}${unidad}${marca}</b></div>`);
       });
     });
     if (!filas.length) return '';

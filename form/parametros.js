@@ -266,8 +266,29 @@ const INDICADORES_BASE = [
 const UNIDADES_INDICADOR = ['ha', 'EV/ha', 'cabezas', 'n°', '%', 'kg', 'kg/ha', 'kg/ha/año', 'mm/h', 'días', 'm', 'puntos', '$', 'USD'];
 const UNIDADES_MATERIAL = ['un.', 'kg', 'l', 'hs', 'm', 'm²', 'm³', 'bolsa', 'rollo', 'global'];
 
+// --- Umbrales por provincia ----------------------------------------------
+// Semáforo productivo. Fuente de Córdoba: "Diagnóstico Ambiental — Manejo de
+// Bosque con Ganadería Regenerativa", Secretaría de Desarrollo Sostenible de
+// Córdoba (v3, 12/04/2025), hoja "Evaluación semáforo".
+//
+// Valen solo para la provincia que los fija: para sumar otra, agregar su
+// entrada. "verde" y "rojo" son los cortes; lo que queda en el medio, con los
+// cortes incluidos, es amarillo. mejor: 'alto' = más es mejor.
+const UMBRALES_PROVINCIA = {
+  'Córdoba': {
+    pctPrenez: { mejor: 'alto', verde: 85, rojo: 65, unidad: '%' },
+    pctDestete: { mejor: 'alto', verde: 80, rojo: 65, unidad: '%' },
+    pesoDestete: { mejor: 'alto', verde: 160, rojo: 130, unidad: 'kg' },
+    pctMortandad: { mejor: 'bajo', verde: 5, rojo: 10, unidad: '%' },
+    ise2: { mejor: 'alto', verde: 30, rojo: 0, unidad: 'puntos' },
+    // Servicio estacionado: hasta 3 meses verde, de 4 a 6 amarillo. La
+    // planilla no dice nada de 7 o más, así que ahí no se pone color.
+    mesesServicio: { verdeHasta: 3, amarilloHasta: 6 }
+  }
+};
+
 module.exports = {
-  PROVINCIAS, ECORREGIONES,
+  PROVINCIAS, ECORREGIONES, UMBRALES_PROVINCIA,
   EQUIVALENCIAS_EV, EV_A_CONFIRMAR, CARGA_REFERENCIA,
   UMBRALES_AGUA, REFERENCIAS_MBGI, REFERENCIAS_MBGI_NACIONAL,
   ISE_INDICADORES, ISE_ESTRUCTURA, ISE_INTERPRETACION, ISE_CICLOS,

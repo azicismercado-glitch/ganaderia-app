@@ -171,7 +171,7 @@ function generarDiagnosticoPDF({ data, docStatus, signatures, visitas, validacio
                   const sv = sub.tipo === 'calculado' ? motor.valorDe(sub, d, it) : it[sub.k];
                   if (!has(sv)) continue;
                   const texto = Array.isArray(sv) ? sv.join(', ') : String(sv);
-                  s.kv(sub.label, texto, sub.tipo === 'numero' ? sub.unidad : '');
+                  s.kv(sub.label, texto, (sub.tipo === 'numero' ? sub.unidad || '' : '') + motor.marcaSemaforo(sub, d, it));
                 }
               });
             } else if (campo.tipo === 'tablaDinamica') {
@@ -197,7 +197,7 @@ function generarDiagnosticoPDF({ data, docStatus, signatures, visitas, validacio
             } else if (campo.tipo === 'textoLargo') {
               s.kvText(campo.label, valor);
             } else {
-              s.kv(campo.label, motor.textoDe(campo, d), campo.tipo === 'calculado' || campo.tipo === 'numero' ? campo.unidad : '');
+              s.kv(campo.label, motor.textoDe(campo, d), (campo.tipo === 'calculado' || campo.tipo === 'numero' ? campo.unidad || '' : '') + motor.marcaSemaforo(campo, d));
             }
           }
         }
